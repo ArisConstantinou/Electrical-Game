@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import {Vector3} from 'three'
+import {Bond,Surface,type Loss} from '../remake/fracture'
+import {forecast} from '../remake/impact.worker'
+import {verifiedMesh,type Response} from '../remake/impact'
+import {fragments} from '../remake/rubble'
+import {flake} from '../remake/flake'
+
+export function impactCases(){
+  const wall=new Bond(2.4,2.8,.2,892), point=new Vector3(.42,1.59,0)
+  wall.dirty.clear()
+  const predictions:Response[]=[]
+  const snapshot=structuredClone(wall.forecastArea(point))
+  forecast({field:snapshot,point,radius:.038,id:1,variants:2},(r,transfer)=>{
+    predictions.push(structuredClone(r,{transfer}))
+  })
+  assert.equal(wall.blows,0)
+  assert.equal(predictions.length,2)
+  // One other operator strikes a different brick during the wind-up.
+  wall.hit(new Vector3(-.58,.65,0),.038,1)
+  wall.dirty.clear()
+  const loss:Loss={crushed:[],detached:[]}
+  const removed=wall.hit(point,.038,1,loss)
+  const patches=predictions.find(p=>p.blows===wall.blows)!.patches
+  assert.ok(wall.dirty.size>0)
+  for(const id of wall.dirty){
+    const baked=verifiedMesh(wall,id,patches)
+    assert.ok(baked,'A separate strike must leave local predictions usable')
+    const surface=new Surface(wall)
+    surface.patch(id,true)
+    const live=surface.geometry()
+    for(const key of ['position','uv','normal','color'])assert.deepEqual(baked.attributes[key].array,live.attributes[key].array)
+    assert.deepEqual(baked.index!.array,live.index!.array)
+    assert.deepEqual(baked.groups,live.groups)
+    assert.deepEqual(baked.boundingSphere,live.boundingSphere)
+    baked.dispose();live.dispose()
+  }
+  const tile=wall.tileAt(point.x,point.y)
+  assert.ok(wall.hit(point,.038,1))
+  assert.equal(verifiedMesh(wall,tile,patches),undefined,'Stale predictions must never cover a fresh cut')
+  const groups=fragments(wall,loss,.038)
+  const keys=groups.flatMap(g=>g.cells)
+  assert.equal(keys.length,new Set(keys).size)
+  assert.ok(Math.abs(keys.length*wall.dx*wall.dy*wall.dz-removed)<1e-12)
+
+  for(const rear of [false,true])for(const degrees of [15,35,55]){
+    const b=new Bond(2.4,2.8,.2,892), a=degrees*Math.PI/180
+    const direction=new Vector3(0,-Math.sin(a),(rear?1:-1)*Math.cos(a))
+    const i=Math.floor((point.x+b.width*.5)/b.dx)+.5,j=Math.floor(point.y/b.dy)+.5
+    const hit=new Vector3((i+b.shiftX(i,j))*b.dx-b.width*.5,(j+b.shiftY(i,j))*b.dy,
+      b.offset(i,j,rear?b.nz:0)+(rear?-b.depth+.0001:-.0001))
+    const chips:Loss={crushed:[],detached:[]}
+    for(let i=0;i<4&&!chips.detached.length;i++){
+      const n=b.hit(hit,.038,1,chips,direction)
+      if(n)break
+    }
+    const plates=fragments(b,chips,.038).filter(g=>g.detached&&!g.mortar)
+    assert.ok(plates.length,'An angled flat blade must lift a connected clay face')
+    const largest=plates.sort((a,b)=>b.cells.length-a.cells.length)[0]
+    assert.ok(largest.cells.every(k=>rear?(k&31)>=b.nz-4:(k&31)<4),'A single strike must not cross a hidden void')
+    const {geometry,volume}=flake(b,largest.cells,false)
+    const p=geometry.getAttribute('position').array
+    let six=0
+    for(let i=0;i<p.length;i+=9){
+      six+=p[i]*(p[i+4]*p[i+8]-p[i+5]*p[i+7])+p[i+1]*(p[i+5]*p[i+6]-p[i+3]*p[i+8])+p[i+2]*(p[i+3]*p[i+7]-p[i+4]*p[i+6])
+    }
+    const sides=geometry.boundingBox!.getSize(new Vector3()).toArray().sort((a,b)=>b-a)
+    assert.ok(volume>=.000045&&sides[0]>=.055&&sides[1]>=.035)
+    assert.ok(Math.abs(six/6-volume)<volume*.0001,'Loose plate must retain the actual removed volume')
+    geometry.dispose()
+  }
+  console.log('Concurrent, stale and transferred meshes, debris volume, flat blade plates at 15/35/55 degrees on both faces passed.')
+}

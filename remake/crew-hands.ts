@@ -115,6 +115,7 @@ class HammerLead{
     const [a,b,c,d,e,f,g]=this.points
     a.set(0,-.191,.712).applyQuaternion(tool.quaternion).add(tool.position)
     b.set(0,-.232,.712).applyQuaternion(tool.quaternion).add(tool.position)
+    this.pelvis.updateWorldMatrix(true,false)
     g.set(-.211,.002,.048).applyMatrix4(this.pelvis.matrixWorld).applyMatrix4(inv)
     this.plug.position.copy(g)
     const sag=clamp(.39-.32*a.distanceTo(g),.115,.31)
@@ -352,8 +353,8 @@ export class CrewHands{
     if(!item){item=new Prop(p.tool);this.props.set(p.tool,item)}
     const root=item.root
     if(!this.active){this.model.add(root);this.active=item}
-    this.inv.copy(this.model.matrixWorld).invert()
     this.model.getWorldQuaternion(this.basis).invert()
+    this.inv.copy(this.model.matrixWorld).invert()
     this.face.setFromAxisAngle(up,p.yaw).premultiply(this.basis)
     const height=.5*(this.right.prepare(this.inv,this.basis)+this.left.prepare(this.inv,this.basis))
     const t=clamp(p.phase,0,1),beat=smooth(t,.23,.69)-smooth(t,.75,1)
@@ -442,7 +443,6 @@ export class CrewHands{
       if(!this.flex.root.parent)this.model.add(this.flex.root)
       this.flex.update(root,this.inv)
     }
-    this.model.updateMatrixWorld(true)
   }
   tipWorld(out:T.Vector3){
     if(!this.active)return this.model.getWorldPosition(out)

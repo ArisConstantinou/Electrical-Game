@@ -330,7 +330,10 @@ export class Work{
       d=Math.PI*r*r*clamp(p.z,.004,.03)
       wall.body.flake(p,r,d)
     }else{
-      d=wall.body.hit(p,r,!crew&&this.tool==='grinder'?.52:1)
+      const direction=!crew&&this.tool==='hammer'&&!this.pointed&&this.blade>=.025?
+        v(0,0,-1).applyQuaternion(this.hammer.rotation).transformDirection(this.world.camera.matrixWorld)
+          .transformDirection(wall.root.matrixWorld.clone().invert()):undefined
+      d=wall.body.hit(p,r,!crew&&this.tool==='grinder'?.52:1,direction)
       if(!d)return
       if(!hit.back||wall.body.depthAt(p.x,p.y)>.16)this.world.coat.chip(wall.spec.id,p.x,p.y,r)
     }

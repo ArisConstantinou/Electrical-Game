@@ -11,8 +11,9 @@ export class Input {
   private sources=new Set<Source>()
   private wantsLock=false
   private canvas=el('view')
+  autoLock=true
   constructor(public playing:()=>boolean,public look:(dx:number,dy:number)=>void,public key:(code:string)=>void,
-    public pause:()=>void,private report:(msg:string)=>void=()=>{}){
+    public pause:()=>void,private report:(msg:string)=>void=()=>{},private allowLock=true){
     const c=this.canvas
     const down=(source:Source)=>{
       if(!this.held)this.pressed=true
@@ -27,7 +28,7 @@ export class Input {
       if(this.locked){
         // A browser can grant a delayed request after the menu has opened.
         if(!this.wantsLock||!playing()||document.hidden){this.unlock();return}
-        this.report('Mouse locked · M or Esc to release')
+        this.report('Mouse locked · M or Esc to release · P to pause')
       }else if(this.wantsLock){
         this.wantsLock=false;this.interrupt()
         if(playing())this.report('Mouse free · M to lock')
@@ -58,7 +59,7 @@ export class Input {
     c.addEventListener('contextmenu',e=>e.preventDefault())
     let tx=0,ty=0
     c.addEventListener('pointerdown',e=>{
-      if(!playing()||modified(e))return
+      if(!playing()||modified(e)||this.wantsLock&&!this.locked)return
       if(e.pointerType==='mouse'){
         if(e.button!==2&&e.button!==0)return
         this.dragging=true
@@ -147,15 +148,31 @@ export class Input {
     document.addEventListener('visibilitychange',()=>{if(document.hidden)loseFocus()})
   }
   get locked(){return document.pointerLockElement===this.canvas}
+  get desktopMouse(){
+    return this.allowLock&&typeof this.canvas.requestPointerLock==='function'&&
+      (!window.matchMedia||window.matchMedia('(any-pointer: fine)').matches)
+  }
+  // Called only when crossing from a menu into play. Releasing the
+  // mouse or declining a request never arms a later click on the wall.
+  enterPlay(e?:MouseEvent|KeyboardEvent){
+    if(!this.autoLock||!this.desktopMouse||!e?.isTrusted||modified(e))return
+    if(e.type==='click'){
+      const pointer=e as PointerEvent & {sourceCapabilities?:{firesTouchEvents:boolean}}
+      if(pointer.button!==0||pointer.pointerType&&pointer.pointerType!=='mouse'||pointer.sourceCapabilities?.firesTouchEvents)return
+    }else if(e.type!=='keydown'||(e as KeyboardEvent).code==='Escape')return
+    if(!this.wantsLock&&!this.locked)this.requestLock()
+  }
   private lockFailed(){
     if(!this.wantsLock)return
     this.wantsLock=false
     if(this.playing())this.report('Mouse lock unavailable · move to look, Alt to reposition')
   }
-  // The only callers are an explicit M press and the player's menu choice.
   toggleLock(){
     if(this.locked||this.wantsLock){this.unlock();return}
-    if(!this.playing()||document.hidden||document.pointerLockElement)return
+    this.requestLock()
+  }
+  private requestLock(){
+    if(!this.allowLock||!this.playing()||document.hidden||document.pointerLockElement)return
     this.interrupt()
     this.wantsLock=true
     try{
@@ -165,7 +182,10 @@ export class Input {
   }
   unlock(){
     this.wantsLock=false
-    if(this.locked){this.interrupt();document.exitPointerLock()}
+    if(this.locked){
+      this.interrupt();document.exitPointerLock()
+      if(this.playing()&&!document.hidden)this.report('Mouse free · M to lock')
+    }
   }
   private interrupt(){
     if(this.held||this.pressed||this.released)this.key('Cancel')

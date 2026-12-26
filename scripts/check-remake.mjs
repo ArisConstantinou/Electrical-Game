@@ -44,7 +44,8 @@ function checkInput(){
   const js=require('esbuild').transformSync(source,{loader:'ts',format:'cjs',target:'es2022'}).code
   const module={exports:{}}
   runInNewContext(js,{module,window,document})
-  const input=new module.exports.Input(()=>playing,(x,y)=>looks.push([x,y]),key=>commands.push(key),()=>{playing=false},msg=>reports.push(msg))
+  const createInput=allowLock=>new module.exports.Input(()=>playing,(x,y)=>looks.push([x,y]),key=>commands.push(key),()=>{playing=false},msg=>reports.push(msg),allowLock)
+  const input=createInput(true)
   const key=(code,fields={})=>window.emit('keydown',{code,...fields})
   const release=code=>window.emit('keyup',{code})
   const move=(buttons=0,props={})=>window.emit('pointermove',{target:canvas,buttons,...props})
@@ -95,13 +96,44 @@ function checkInput(){
   assert(!input.locked&&!input.held&&!input.released)
   key('KeyM');mouse();window.emit('blur')
   assert(!playing&&!input.locked&&!input.held)
-  playing=true;move();assert.equal(requests,4,'unwanted recapture on resume')
+  playing=true;move();assert.equal(requests,4,'unwanted recapture on focus')
+  const start={type:'click',button:0,pointerType:'mouse',isTrusted:true}
+  input.enterPlay()
+  input.enterPlay({...start,isTrusted:false})
+  input.enterPlay({...start,pointerType:'touch'})
+  input.enterPlay({...start,pointerType:'',sourceCapabilities:{firesTouchEvents:true}})
+  input.enterPlay({...start,pointerType:'pen'})
+  window.matchMedia=()=>({matches:false})
+  input.enterPlay(start)
+  window.matchMedia=()=>({matches:true})
+  input.autoLock=false;input.enterPlay(start);input.autoLock=true
+  assert.equal(requests,4,'capture without a desktop play gesture')
+  input.enterPlay(start)
+  assert(input.locked&&!input.held&&!input.pressed)
+  key('Escape');move();mouse();window.emit('pointerup');input.consume()
+  assert(!input.locked&&requests===5,'automatic capture after Escape')
+  input.enterPlay({type:'keydown',code:'KeyP',isTrusted:true})
+  assert(input.locked&&requests===6)
+  key('AltLeft',{altKey:true});release('AltLeft');move()
+  assert(!input.locked&&requests===6,'automatic capture after Alt')
+  input.enterPlay({type:'keydown',code:'Escape',isTrusted:true})
+  assert(!input.locked)
   canvas.requestPointerLock=()=>{}
-  input.toggleLock();playing=false;input.unlock();grant()
+  input.enterPlay(start);mouse()
+  assert(!input.pressed&&!input.held,'pending capture fired the tool')
+  playing=false;input.unlock();grant()
   assert(!input.locked,'late lock after pause')
-  playing=true;canvas.requestPointerLock=()=>{throw Error('denied')}
-  key('KeyM');assert(!input.locked&&reports.at(-1).includes('unavailable'))
-  console.log('Free look, opt-in mouse lock, Escape, Alt, focus loss, delayed lock, tool swap and simultaneous inputs passed.')
+  playing=true;canvas.requestPointerLock=()=>{requests++;throw Error('denied')}
+  input.enterPlay(start);assert(!input.locked&&reports.at(-1).includes('unavailable'))
+  move();mouse();assert(input.held&&requests===7,'denial should leave normal controls available')
+  window.emit('pointerup');input.consume()
+  canvas.requestPointerLock=undefined
+  input.enterPlay(start);assert(!input.locked&&!input.desktopMouse)
+  canvas.requestPointerLock=()=>{requests++;grant()}
+  const inspection=createInput(false)
+  inspection.enterPlay(start);key('KeyM')
+  assert.equal(requests,7,'manual inspection must never grab the pointer')
+  console.log('Desktop capture on play, opt-out, free menus, blocked and delayed lock, touch, Escape, Alt, focus loss, tool swap and simultaneous inputs passed.')
 }
 checkInput()
 try{

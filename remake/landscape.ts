@@ -418,19 +418,22 @@ async function grove(kit: SiteKit) {
         mat.shadowSide=T.DoubleSide
         mat.color.setRGB(1.03,1.08,.96)
       }
-      const trees = new T.InstancedMesh(m.geometry,mat,places.length)
-      trees.name=m.name
+      // Share the scan, but let each camera cull individual trees. Keep the
+      // transform and tint in the instance attributes used by the shaders.
       const t = new T.Object3D()
       places.forEach(([x,z,s,a],i)=>{
+        const tree = new T.InstancedMesh(m.geometry,mat,1)
+        tree.name=m.name
         t.position.set(x,ground(x,z)-.065,z)
         t.rotation.y=a
         t.scale.set(s,s*(.94+.086*(i%3)),s)
         t.updateMatrix()
-        trees.setMatrixAt(i,t.matrix)
-        trees.setColorAt(i,new T.Color().setRGB(.87+.042*(i%4),.9+.034*(i%3),.82+.048*(i%5)))
+        tree.setMatrixAt(0,t.matrix)
+        tree.setColorAt(0,new T.Color().setRGB(.87+.042*(i%4),.9+.034*(i%3),.82+.048*(i%5)))
+        tree.computeBoundingSphere()
+        tree.castShadow=tree.receiveShadow=true
+        kit.root.add(tree)
       })
-      trees.castShadow=trees.receiveShadow=true
-      kit.root.add(trees)
     })
   } finally { draco.dispose() }
 }
@@ -446,6 +449,9 @@ async function bushes(kit: SiteKit) {
   const rand=sequence(782)
   const obj=new T.Object3D()
   const all:T.Matrix4[]=[]
+  // Split each sector at 12 metres so a distant bush cannot pull an
+  // entire roadside patch into the camera or the sun's shadow map.
+  const sectors=6, patches=Array.from({length:2*sectors},()=>[] as number[])
   for(let i=0; i<125; i++){
     const a=rand()*tau, r=5.8+rand()**1.4*27
     const x=cos(a)*r, z=sin(a)*r
@@ -455,6 +461,7 @@ async function bushes(kit: SiteKit) {
     const s=.68+rand()*1.5
     obj.scale.set(s*1.5,s,s*1.26)
     obj.updateMatrix()
+    patches[floor(a*sectors/tau)+(r<12?0:sectors)].push(all.length)
     all.push(obj.matrix.clone())
   }
   scene.getObjectByName('wild_rooibos_bush_d')?.traverse(m=>{
@@ -468,14 +475,20 @@ async function bushes(kit: SiteKit) {
       mat.depthWrite=true
       mat.shadowSide=T.DoubleSide
     }
-    const sprigs=new T.InstancedMesh(m.geometry,mat,all.length)
-    sprigs.name='Dry scrub · '+mat.name
-    all.forEach((v,i)=>{
-      sprigs.setMatrixAt(i,v)
-      sprigs.setColorAt(i,new T.Color().setRGB(.71+rand()*.32,.94+rand()*.27,.73+.33*rand()))
-    })
-    sprigs.castShadow=sprigs.receiveShadow=true
-    kit.root.add(sprigs)
+    // Sample in planting order so regrouping never changes a plant's colour.
+    const tints=all.map(()=>new T.Color().setRGB(.71+rand()*.32,.94+rand()*.27,.73+.33*rand()))
+    for(const patch of patches){
+      if(!patch.length)continue
+      const sprigs=new T.InstancedMesh(m.geometry,mat,patch.length)
+      sprigs.name='Dry scrub · '+mat.name
+      patch.forEach((index,i)=>{
+        sprigs.setMatrixAt(i,all[index])
+        sprigs.setColorAt(i,tints[index])
+      })
+      sprigs.computeBoundingSphere()
+      sprigs.castShadow=sprigs.receiveShadow=true
+      kit.root.add(sprigs)
+    }
   })
 }
 

@@ -351,7 +351,8 @@ class Apprentice {
     const near=hypot(this.body.x-player.x,this.body.z-player.z)<1.9
     this.turn=damp(this.turn,!this.order&&near?clamp(delta(this.body.yaw,gaze),-.68,.68):0,4,dt)
     this.pose(weight)
-    this.model.updateMatrixWorld(true)
+    // The IK solver updates just the ancestors it reads. Three propagates
+    // the final pose to the complete skin once, immediately before rendering.
     this.hands.update(dt,this.ready?this.order:null)
   }
   private pose(weight:number) {

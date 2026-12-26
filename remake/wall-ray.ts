@@ -43,6 +43,10 @@ export class WallRay{
   }
 
   private visit(ray:T.Raycaster,node:T.Object3D,recursive:boolean){
+    // The masonry group tracks the union of its actual section and patch
+    // bounds. Installations are siblings, so their rays are never rejected.
+    const bounds=node.userData.raycastBounds as T.Box3|undefined
+    if(bounds&&!this.local.copy(ray.ray).applyMatrix4(this.inverse.copy(node.matrixWorld).invert()).intersectsBox(bounds))return
     if(node.layers.test(ray.layers)){
       if(node instanceof T.Mesh&&node.raycast===T.Mesh.prototype.raycast){
         this.mesh(ray,node)

@@ -1,0 +1,174 @@
+import * as T from 'three'
+import {type Bond, type Loss, grain} from './fracture'
+import {flake} from './flake'
+
+// Flood only cells that were actually lost on this blow. A clay flake
+// cannot cross a bed joint, an empty bore, or the end of a lattice row.
+export function fragments(wall:Bond,loss:Loss,radius:number){
+  const groups:{cells:number[],mortar:boolean,detached:boolean}[]=[]
+  const row=wall.nx*32
+  for(const detached of [true,false]){
+    const left=new Set(detached?loss.detached:loss.crushed)
+    for(const start of left){
+      const mortar=wall.mortar((start>>>5)%wall.nx,Math.floor(start/row))
+      const limit=detached?1200:groups.length%3===1?6:Math.max(32,Math.round(128*radius/.038))
+      const cells=[start]
+      left.delete(start)
+      const take=(key:number)=>{
+        if(cells.length>=limit||!left.has(key))return
+        if(wall.mortar((key>>>5)%wall.nx,Math.floor(key/row))!==mortar)return
+        left.delete(key)
+        cells.push(key)
+      }
+      for(let j=0;j<cells.length&&cells.length<limit;j++){
+        const key=cells[j],x=(key>>>5)%wall.nx
+        if((key&31)!==0)take(key-1)
+        if((key&31)!==31)take(key+1)
+        if(x)take(key-32)
+        if(x<wall.nx-1)take(key+32)
+        take(key-row);take(key+row)
+      }
+      groups.push({cells,mortar,detached})
+    }
+  }
+  return groups
+}
+
+interface Body {
+  geometry:number
+  instance:number
+  vertices:Float32Array
+  position:T.Vector3
+  velocity:T.Vector3
+  rotation:T.Quaternion
+  landing:T.Quaternion
+  spin:T.Vector3
+  rest:boolean
+  floor:boolean
+  radius:number
+  volume:number
+  footprint:T.Vector3
+}
+
+// Large fragments keep their own surface. One bounded batch shares a draw
+// between moving and settled plates, with no new mesh objects per impact.
+const limit=72, capacity=196608
+export class Plates {
+  private material=new T.MeshStandardMaterial({vertexColors:true,roughness:.94,flatShading:true})
+  private batch=new T.BatchedMesh(limit,capacity,0,this.material)
+  private items:Body[]=[]
+  private contact=new T.InstancedMesh(new T.PlaneGeometry().rotateX(-Math.PI/2),new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    vertexShader:`varying vec2 p;
+      void main(){
+        p=uv*2.-1.;
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`varying vec2 p;
+      void main(){
+        gl_FragColor=vec4(.023,.016,.012,.67*(1.-smoothstep(.17,1.,dot(p,p))));
+        #include <colorspace_fragment>
+      }`
+  }),limit)
+  private shade=new T.Matrix4()
+  private base=new T.Vector3()
+  private matrix=new T.Matrix4()
+  private spin=new T.Quaternion()
+  private angle=new T.Euler()
+  private serial=0
+  private used=0
+  private moving=false
+  constructor(group:T.Group,private wall:Bond){
+    this.batch.name='Broken brick faces and detached webs'
+    this.batch.raycast=()=>{}
+    this.batch.castShadow=this.batch.receiveShadow=true
+    this.batch.frustumCulled=false
+    this.batch.sortObjects=false
+    this.batch.perObjectFrustumCulled=false
+    // Initialise the batch and shader alongside the player tools.
+    const empty=new T.BufferGeometry()
+    for(const k of ['position','normal','color'])empty.setAttribute(k,new T.BufferAttribute(new Float32Array(9),3))
+    this.batch.addGeometry(empty)
+    empty.dispose()
+    this.contact.count=0
+    this.contact.name='Ambient contact · broken faces'
+    this.contact.raycast=()=>{}
+    this.contact.frustumCulled=false
+    group.add(this.batch,this.contact)
+  }
+  private random(){return grain(++this.serial,this.wall.seed,761)}
+  emit(cells:number[],mortar:boolean,rear:boolean){
+    this.moving=true
+    const piece=flake(this.wall,cells,mortar)
+    const shape=piece.geometry, vertices=shape.attributes.position.array as Float32Array
+    const n=vertices.length/3, batch=this.batch
+    while(this.items.length>=limit||this.used+n>capacity-3){
+      const oldest=this.items.shift()!
+      batch.deleteGeometry(oldest.geometry)
+      this.used-=oldest.vertices.length/3
+    }
+    if(batch.unusedVertexCount<n)batch.optimize()
+    const geometry=batch.addGeometry(shape),instance=batch.addInstance(geometry)
+    this.used+=n
+    const d=shape.boundingBox!.getSize(new T.Vector3())
+    const radius=shape.boundingSphere!.radius+shape.boundingSphere!.center.length()
+    const position=piece.center, direction=rear?-1:1
+    position.z=(rear?-this.wall.depth:0)+direction*(radius+.014)
+    position.y=Math.max(radius,position.y)
+    const velocity=new T.Vector3((this.random()-.5)*.81,this.random()*.54-.21,direction*(.58+.59*this.random()))
+    const rotation=new T.Quaternion()
+    const yaw=(this.random()-.5)*Math.PI
+    const landing=new T.Quaternion().setFromEuler(this.angle.set(
+      d.z<Math.min(d.x,d.y)?(this.random()<.5?1:-1)*Math.PI/2:0,
+      yaw,d.x<Math.min(d.z,d.y)?Math.PI/2:0,'YXZ'))
+    const footprint=new T.Vector3(d.x<Math.min(d.z,d.y)?d.y:d.x,yaw,d.z<Math.min(d.x,d.y)?d.y:d.z)
+    const spin=new T.Vector3(this.random()-.5,this.random()-.5,this.random()-.5).multiplyScalar(3.2)
+    this.items.push({geometry,instance,vertices,position,velocity,rotation,spin,landing,radius,rest:false,floor:false,volume:piece.volume,footprint})
+    batch.setMatrixAt(instance,this.matrix.makeTranslation(position))
+    shape.dispose()
+  }
+  update(dt:number){
+    if(!this.moving)return
+    this.moving=false
+    const steps=Math.max(1,Math.ceil(dt*120)), h=dt/steps
+    let shades=0
+    for(const b of this.items){
+      if(b.floor){
+        const {x,y,z}=b.footprint
+        this.shade.makeRotationY(y).scale(this.base.set(x*1.52,1,z*1.52)).setPosition(b.position.x,.001,b.position.z)
+        this.contact.setMatrixAt(shades++,this.shade)
+      }
+      if(b.rest)continue
+      this.moving=true
+      const {position:p,rotation:q,velocity:v,spin:s}=b
+      for(let k=0;k<steps&&!b.rest;k++){
+        v.y-=9.81*h
+        p.addScaledVector(v,h)
+        q.multiply(this.spin.setFromEuler(this.angle.set(s.x*h,s.y*h,s.z*h))).normalize()
+        if(b.floor)q.slerp(b.landing,1-Math.exp(-h*12))
+        if(p.y>b.radius)continue
+        const m=this.matrix.makeRotationFromQuaternion(q).elements, a=b.vertices
+        let support=0
+        for(let i=0;i<a.length;i+=3)support=Math.max(support,-m[1]*a[i]-m[5]*a[i+1]-m[9]*a[i+2])
+        if(p.y>support)continue
+        b.floor=true
+        p.y=support
+        v.y=Math.abs(v.y)*.19
+        v.x*=.71;v.z*=.71;s.multiplyScalar(.57)
+        if(v.lengthSq()<.0006&&q.angleTo(b.landing)<.012)b.rest=true
+      }
+      this.batch.setMatrixAt(b.instance,this.matrix.makeRotationFromQuaternion(q).setPosition(p))
+    }
+    this.contact.count=shades
+    if(shades)this.contact.instanceMatrix.needsUpdate=true
+  }
+  dispose(){
+    this.contact.removeFromParent()
+    this.contact.material.dispose()
+    this.contact.geometry.dispose()
+    this.contact.dispose()
+    this.batch.removeFromParent()
+    this.batch.dispose()
+    this.material.dispose()
+  }
+}

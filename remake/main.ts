@@ -14,7 +14,7 @@ const slot='wire.hillside.shift.2'+(import.meta.env.DEV&&location.search.include
 type Save={v:1,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],portions:number,removed:number,tool:string,pose:number[]}
 const fmt=(h:number)=>[Math.floor(h),Math.round((h%1)*60)].map(n=>String(n).padStart(2,'0')).join(':')
 const set=(key:string,value:string)=>{if(el(key).textContent!==value)el(key).textContent=value}
-const when=(id:string,f:()=>void)=>{el(id).onclick=f}
+const when=(id:string,f:(e:MouseEvent)=>void)=>{el(id).onclick=f}
 function failure(error:unknown){el('load').hidden=false;set('loadText','Could not initialise the site. '+String(error));console.error(error)}
 
 async function main(){
@@ -27,7 +27,10 @@ async function main(){
   const work=new Work(world,report,id=>sound.effect(id))
   const orders=new CrewOrders(work)
   const p=world.player
-  const input=new Input(()=>mode==='play',(x,y)=>world.look(x,y),key,pause,report)
+  const manual=import.meta.env.DEV&&location.search.includes('inspect=1')&&location.search.includes('manual=1')
+  const input=new Input(()=>mode==='play',(x,y)=>world.look(x,y),key,pause,report,!manual)
+  const mouseKey=slot+'.keepMouse'
+  try{input.autoLock=localStorage.getItem(mouseKey)!=='off'}catch{}
   let disposeEditor:(()=>void)|undefined
   // A visit never writes the shift slot. Keep a separate in-memory snapshot
   // for each room, and a separate explicit save for each one.
@@ -47,7 +50,7 @@ async function main(){
       return true
     }catch{return false}
   }
-  function load(plan:Plan,s?:Save,start=true){
+  function load(plan:Plan,s?:Save,start=true,gesture?:MouseEvent){
     if(checkPlan(plan))throw Error(checkPlan(plan))
     work.fixings.reset()
     world.crewSize=s?.crew??(plan.finished?0:world.plan.finished?1:world.crewSize)
@@ -68,14 +71,14 @@ async function main(){
     input.low=s?.low??false;p.crouch=+input.low;el('crouch').classList.toggle('on',input.low)
     ended=work.done;entered=true
     equip(s?.tool??'hammer');observe=s?.observe??!!plan.finished
-    if(start)play()
+    if(start)play(gesture)
   }
   function roomLabel(){
     return world.plan.finished?'Back to site':'Finished house'
   }
-  async function switchRoom(){
+  async function switchRoom(gesture?:MouseEvent){
     if(mode==='transition')return
-    if(work.settling){play();report('Finish the mortar throw before switching rooms');return}
+    if(work.settling){play(gesture);report('Finish the mortar throw before switching rooms');return}
     const house=!!world.plan.finished
     visits.set(house,structuredClone(capture()))
     const back=visits.get(!house)
@@ -88,7 +91,7 @@ async function main(){
     try{
       load(back?.plan??(house?initialPlan:finishedPlan),back,false)
       await world.ready
-      play()
+      play(gesture)
       world.rig.group.visible=!observe
       hud(0)
       el('load').hidden=true
@@ -105,16 +108,19 @@ async function main(){
     }
     last=performance.now()
   }
-  function play(){
+  function play(gesture?:MouseEvent|KeyboardEvent){
+    const entering=mode!=='play'
     entered=true;change('play');sound.unlock();world.view()
     el('message').hidden=true
+    if(entering)input.enterPlay(gesture)
   }
   function home(){
     change('home')
     el('resume').hidden=!saves.has(!!world.plan.finished)
     el('design').hidden=!!world.plan.finished
     set('switchRoom',roomLabel())
-    set('brief',world.plan.finished?'Explore the exposed conduit and switchgear. Pick up your tools to work on the left wall.':'Chisel the brickwork, open the chases and set the boxes and conduit into the wall.')
+    const brief=world.plan.finished?'Explore the exposed conduit and switchgear. Pick up your tools to work on the left wall.':'Chisel the brickwork and fit boxes and conduit inside the wall.'
+    set('brief',brief+(input.desktopMouse&&input.autoLock?' Press M to free the mouse.':''))
     set('jobName',world.plan.name)
     set('begin',world.plan.finished?'Continue visit ↗':entered?'Continue work ↗':'Start work ↗')
     document.querySelectorAll('.clock').forEach(e=>e.textContent=fmt(world.plan.sun))
@@ -124,7 +130,9 @@ async function main(){
     const from=mode
     change('editor')
     const close=()=>{disposeEditor?.();disposeEditor=undefined}
-    disposeEditor=openEditor(el('editor'),world.plan,plan=>{close();load(plan)},()=>{close();from==='home'?home():pause()})
+    let applyGesture:MouseEvent|undefined
+    disposeEditor=openEditor(el('editor'),world.plan,plan=>{close();load(plan,undefined,true,applyGesture)},()=>{close();from==='home'?home():pause()})
+    el('editor').querySelector<HTMLButtonElement>('[data-action="apply"]')?.addEventListener('click',e=>{applyGesture=e})
   }
   function panel(title:string,html:string){
     el('sheet').innerHTML='<div class="over">WIRE THE HOUSE &nbsp; / &nbsp; FIRST FIX</div><h2>'+title+'</h2>'+html
@@ -135,6 +143,7 @@ async function main(){
     panel('Take a break',`<div class="rows">
     <label>Sun <output id="hour">${fmt(world.plan.sun)}</output><input type="range" min="6" max="18" step=".25" value="${world.plan.sun}" id="sun"></label>
     <label>Look sensitivity<input type="range" min=".25" max="2.5" step=".05" value="${input.sensitivity}" id="sensitivity"></label>
+    <label ${input.desktopMouse?'':'hidden'}>Keep mouse in game<input id="lockMouse" type="checkbox" ${input.autoLock?'checked':''}></label>
     <label>Apprentices <output id="crewSize">${world.crewSize}</output><input type="range" min="0" max="3" id="crewCount" value="${world.crewSize}"></label>
     <label>Ultra graphics<input id="ultra" type="checkbox" ${world.ultra?'checked':''}></label>
     <label>Work guides<input id="guide" type="checkbox" ${work.guided?'checked':''}></label>
@@ -144,7 +153,6 @@ async function main(){
     <button id="inspectRoom">${observe?'Pick up tools':'Look around'}</button>
     <button id="save">Save shift</button><button id="plan">Site editor</button><button id="keys">Controls</button>
     <button id="restart">Restart shift</button><button id="mainMenu">Main menu</button><button id="full">Fullscreen</button>
-    <button id="lockMouse">Lock mouse · M</button>
     </div><div class="actions"><button id="back" class="primary">Resume ↗</button><button id="tools">Tools</button></div>`)
     el('plan').hidden=!!world.plan.finished
     when('team',assignments);when('visit',switchRoom)
@@ -152,14 +160,17 @@ async function main(){
     el('sensitivity').oninput=e=>input.sensitivity=+(e.target as HTMLInputElement).value
     el('crewCount').oninput=e=>{orders.resize(+(e.target as HTMLInputElement).value);set('crewSize',String(world.crewSize))}
     el('ultra').onchange=()=>{world.ultra=!world.ultra;world.resize()}
-    when('inspectRoom',()=>{observe=!observe;play()})
+    when('inspectRoom',e=>{observe=!observe;play(e)})
     el('guide').onchange=()=>work.toggleGuide()
     el('volume').onchange=toggleSound
     when('save',()=>set('save',work.settling?'Resume to finish casting':save()?'Shift saved ✓':'Save unavailable'))
     when('back',play);when('tools',inventory);when('keys',help);when('plan',edit)
-    when('restart',()=>{if(el('restart').textContent!=='Confirm restart'){set('restart','Confirm restart');return}load(world.plan)})
+    when('restart',e=>{if(el('restart').textContent!=='Confirm restart'){set('restart','Confirm restart');return}load(world.plan,undefined,true,e)})
     when('mainMenu',home);when('full',fullscreen)
-    when('lockMouse',()=>{play();input.toggleLock()})
+    el('lockMouse').onchange=e=>{
+      input.autoLock=(e.target as HTMLInputElement).checked
+      try{localStorage.setItem(mouseKey,input.autoLock?'on':'off')}catch{}
+    }
   }
   function fullscreen(){
     if(document.fullscreenElement)void document.exitFullscreen()
@@ -175,7 +186,7 @@ async function main(){
     <p>Chisel a recess at least 38 mm deep. Press 5 and aim the outline. R switches 1G and 2G. Click when green to seat the box. Click a loose box again to lift it. H shows the work orders.</p>
     <p>Press L for PVC. Click a box or a chase end, then the other end on the same face. A box can also fit over a loose pipe end. Aim for 32 mm depth along its full width. R cancels the start or lifts the pipe under the crosshair.</p>
     <p>Finished house is optional. Switch rooms on the pause menu. Use Save shift in each room to keep your work after a reload.</p>
-    <p>Move the mouse to look. M locks the mouse inside the game. Esc or Alt releases it. Hold Alt to reposition the free cursor. Left click or E works at the crosshair. Guides never steer the camera.</p>
+    <p>On supported desktops, starting or resuming play keeps the mouse in the game by default. M toggles mouse lock. Esc or Alt releases it. Press P to pause and turn off Keep mouse in game for future sessions. Hold Alt to reposition a free cursor. Left click or E works at the crosshair.</p>
     <p>On touch, walk with the left pad. Drag the view to look. Hold USE and slide to work. Tap the work order to find the next point. Tap Adjust to rotate the hammer bit or hold it to swap bits.</p>
     <p>At the rear mixer, shovel sand into the drum, add water with the hose and collect the batch with the trowel.</p>
     <button id="return" class="primary">Back</button>`)
@@ -217,7 +228,7 @@ async function main(){
   function inventory(){
     change('inventory')
     panel('Tool case','<div class="toolgrid">'+tools.map(([id,n,d],i)=>'<button data-equip="'+id+'" class="'+(id===work.tool?'active':'')+'"><b>'+keys[i]+' · '+n+'</b>'+d+'</button>').join('')+'</div><button id="return">Close</button>')
-    el('sheet').querySelectorAll<HTMLButtonElement>('[data-equip]').forEach(b=>b.onclick=()=>{play();equip(b.dataset.equip!)})
+    el('sheet').querySelectorAll<HTMLButtonElement>('[data-equip]').forEach(b=>b.onclick=e=>{play(e);equip(b.dataset.equip!)})
     when('return',play)
   }
   function finish(){
@@ -282,7 +293,8 @@ async function main(){
     set('phase',work.done?'FREE WORK':'POINT '+String(n+1).padStart(2,'0')+' / '+String(work.jobs.length).padStart(2,'0')+'   ·   '+work.outlets[n].gang+'G')
     const free=t==='hammer'&&!work.guided
     set('next',free?'Free chiselling':title)
-    set('instruction',free?'Hold to chisel · 5 boxes · L PVC · H plan · M mouse lock':needed&&t!==needed?keys[i]+' · '+tools[i][1]+'   /   '+desc:desc)
+    const mouse=input.locked?'M free mouse':'M lock mouse'
+    set('instruction',free?'Hold to chisel · 5 boxes · L PVC · H plan'+(input.desktopMouse?' · '+mouse:''):needed&&t!==needed?keys[i]+' · '+tools[i][1]+'   /   '+desc:desc)
     if(work.freeBox){
       set('phase','FREE WORK   ·   '+work.boxGang+'G')
       set('next',work.boxes.over?'Fitted box':'Choose a recess')
@@ -344,9 +356,9 @@ async function main(){
   when('crewOrders',assignments)
   when('observe',()=>{observe=false;input.clear()})
   when('switchRoom',switchRoom);when('returnSite',switchRoom)
-  when('begin',play);when('resume',()=>{
+  when('begin',play);when('resume',e=>{
     const saved=saves.get(!!world.plan.finished)
-    if(saved)load(saved.plan,structuredClone(saved))
+    if(saved)load(saved.plan,structuredClone(saved),true,e)
   })
   when('help',help);when('design',edit)
   el('order').style.pointerEvents='auto'
@@ -354,9 +366,9 @@ async function main(){
   document.querySelector<HTMLButtonElement>('.audio')!.onclick=toggleSound
   window.addEventListener('keydown',e=>{
     if(e.repeat||e.defaultPrevented)return
-    if(mode==='assign'&&(e.code==='Escape'||e.code==='KeyJ'))play()
-    else if(mode==='inventory'&&(e.code==='KeyQ'||e.code==='Escape'))play()
-    else if(mode==='pause'&&(e.code==='KeyP'||e.code==='Escape'))play()
+    if(mode==='assign'&&(e.code==='Escape'||e.code==='KeyJ'))play(e)
+    else if(mode==='inventory'&&(e.code==='KeyQ'||e.code==='Escape'))play(e)
+    else if(mode==='pause'&&(e.code==='KeyP'||e.code==='Escape'))play(e)
     else if(mode==='help'&&e.code==='Escape')el('return').click()
   })
   const frames:number[]=[]

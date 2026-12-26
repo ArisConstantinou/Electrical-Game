@@ -42,6 +42,10 @@ const server=createServer(async (request,response)=>{
   if(!url.pathname.startsWith(base))return send(404,'Use '+base)
   const file=decodeURIComponent(url.pathname.slice(base.length))
   const mime=mimes[path.extname(file)]||'application/octet-stream'
+  if(file==='impact.worker.ts'){
+    const worker=await esbuild.build({entryPoints:['remake/impact.worker.ts'],absWorkingDir:root,nodePaths:[deps],bundle:true,format:'esm',target:'es2022',write:false})
+    return send(200,worker.outputFiles[0].contents,mimes['.ts'])
+  }
   if(file==='masonry.worker.ts'||file==='debris.worker.ts'){
     const entry=(file.startsWith('masonry')?'src/world/':'src/systems/')+file
     if(!packed.has(entry))packed.set(entry,(await esbuild.build({entryPoints:[entry],absWorkingDir:root,nodePaths:[deps],bundle:true,format:'esm',target:'es2022',write:false,define:{'import.meta.env.BASE_URL':JSON.stringify(base)}})).outputFiles[0].contents)

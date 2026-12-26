@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import './free-chase-cases'
+import {impactCases} from './impact-cases'
+impactCases()
 import {armCases} from './arm-cases'
 await armCases()
 import {freeBoxCases} from './free-box-cases'
@@ -147,6 +149,7 @@ console.log('Both first fixes complete. Six loads, three supports per pipe, canc
 
 // Real rendered triangles, both faces and the 52 cm close shot.
 import {Masonry} from '../remake/masonry'
+import {Bond,Surface} from '../remake/fracture'
 import {HammerContact} from '../remake/contact'
 const masonry=new Masonry(1.6,1.8,.20,913)
 const fixture={root:new T.Group(),body:masonry,objects:new T.Group(),spec:{...wall,width:1.6,height:1.8,x:0,z:0}}
@@ -300,6 +303,56 @@ free.update(1/60,true,true,false)
 assert.ok(masonry.serialize().blows>before)
 console.log('First strike breaks render, second strike hits clay.')
 masonry.dispose()
+
+// Repeated cuts straddle two survey cell boundaries. Use a fresh Bond for
+// each reference mesh and Three's original raycaster for both signed depths.
+{
+  const args=[.62,.44,.20,913] as const
+  const body=new Masonry(...args),hot=new Bond(...args)
+  const ray=new T.Raycaster(),samples=[[.124,.249],[.126,.251],[.114,.258],[.141,.244]]
+  function surface(x:number,y:number,back:boolean){
+    ray.set(v(x,y,back?-1:1),v(0,0,back?1:-1))
+    const hit=ray.intersectObject(body.group,true)[0]
+    assert.ok(hit)
+    return hit.point
+  }
+  function depths(damaged=true){
+    for(const [x,y] of samples){
+      const front=-surface(x,y,false).z,rear=args[2]+surface(x,y,true).z
+      compare(body.contactDepth(x,y,false),front,1e-8)
+      compare(body.contactDepth(x,y,true),rear,1e-8)
+      const survey=body.surveyDepth(x,y)
+      if(damaged)compare(survey,front<.003?0:front,1e-8)
+    }
+  }
+  function strike(back:boolean){
+    const p=surface(.124,.249,back)
+    assert.ok(body.hit(p,.038,1)>0)
+    hot.hit(p,.038,1)
+    const fresh=new Bond(...args)
+    fresh.restore(body.serialize())
+    const [cached,reference]=[hot,fresh].map(b=>{
+      const s=new Surface(b)
+      s.patch(b.tileAt(p.x,p.y),true)
+      return s.geometry()
+    })
+    for(const key of ['position','color','uv','normal']){
+      assert.deepEqual(cached.attributes[key].array,reference.attributes[key].array,key)
+    }
+    assert.deepEqual(cached.index!.array,reference.index!.array)
+    assert.deepEqual(cached.groups,reference.groups)
+    cached.dispose();reference.dispose()
+    depths()
+  }
+  depths(false);strike(false)
+  const save=body.serialize(),savedDepth=body.surveyDepth(.124,.249)
+  strike(true);strike(false)
+  assert.notEqual(body.surveyDepth(.124,.249),savedDepth)
+  body.restore(save);depths()
+  compare(body.surveyDepth(.124,.249),savedDepth,1e-8)
+  body.dispose()
+  console.log('Cached fracture surfaces and front/back depth probes match fresh meshes and rays after cuts and reload.')
+}
 
 // Exercise the same placement pipeline on a rotated wall without any
 // work order there, and reject solids at selection, installation and reload.

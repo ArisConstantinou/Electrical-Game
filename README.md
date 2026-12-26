@@ -8,10 +8,10 @@
 
 The default game starts on the construction site. Choose Finished house on the start or pause screen for the separate renovation scene. Save each shift from the pause menu.
 
-- Use WASD to walk. Move the mouse to look. M locks the mouse on request and Esc releases it.
-- Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. H toggles the plan.
+- Use WASD to walk and move the mouse to look. Starting or resuming play keeps the mouse in the game on supported desktops. Press M to toggle capture, Esc or Alt to release, or P to pause. Clear Keep mouse in game in the pause menu to disable automatic capture.
+- Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. Angle the wide flat blade against the brick to loosen a plate. A weakened face may need a second strike. Use the point for smaller cuts. H toggles the plan.
 - Press 5 to seat a box in a recess. L connects recessed PVC between two ends of a clear chase.
-- Press J to assign planned installations to up to three apprentices. Select Me to take a job back.
+- Press J to assign planned installations to up to three apprentices. Select Me to take a job back. The game prepares apprentice impacts on background threads when available. It checks each piece of wall again at contact so simultaneous cuts stay accurate.
 - Press Q for the full tool case. Site editor is on the home screen.
 
 Use `npm ci` and `npm run dev` for the local preview on port 5365. Run `npm run test:remake` for regression checks. The Pages workflow runs `npm run build` and publishes the Hillside entry from `remake/index.html`.

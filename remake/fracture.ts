@@ -1,4 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
+import { pryShell } from './shell'
+export type Loss = {crushed:number[], detached:number[]}
 
 // Coordinates in the lattice run into the wall, opposite local Z. Each column
 // holds up to 32 solid/void bits, including the holes the clay is extruded with.
@@ -208,6 +210,43 @@ export class Bond {
     const solid = this.solid(i, j)
     return solid ? first(solid) * this.dz : this.depth
   }
+  // Keep the worker snapshot local even after a long shift. Openings are
+  // shared along an entire hollow channel. Preserve their complete map.
+  forecastArea(point:Vector3) {
+    if(this.changes.size+this.fatigue.size<6000)return this
+    const [u,v]=this.locate(point.x,point.y)
+    const changes=new Map<number,number>(),fatigue=new Map<number,number>()
+    // A hit can open the other half of a block. Include the two end
+    // tiles, the impact radius, support flood and the corner halo.
+    const left=Math.max(0,Math.floor(u)-2*X-18), right=Math.min(this.nx-1,Math.floor(u)+2*X+18)
+    const bottom=Math.max(0,Math.floor(v)-Y-18), top=Math.min(this.ny-1,Math.floor(v)+Y+18)
+    for(let y=bottom;y<=top;y++)for(let x=left;x<=right;x++){
+      const column=y*this.nx+x,bits=this.changes.get(column)
+      if(bits!==undefined)changes.set(column,bits)
+    }
+    for(const [key,f] of this.fatigue){
+      const x=(key>>>5)%this.nx,y=Math.floor((key>>>5)/this.nx)
+      if(x>=left&&x<=right&&y>=bottom&&y<=top)fatigue.set(key,f)
+    }
+    return Object.assign(Object.create(Bond.prototype) as Bond,this,{changes,fatigue})
+  }
+  // Everything a detailed patch reads, including the shared corner halo
+  // and any chambers opened by a strike on another part of the block.
+  patchState(tile:number, expected?:Uint32Array) {
+    const x0=tile%this.across*X, y0=Math.floor(tile/this.across)*Y
+    const state=expected??new Uint32Array((X+2)*(Y+2)*3)
+    let i=0
+    for(let y=y0-1;y<=y0+Y;y++)for(let x=x0-1;x<=x0+X;x++){
+      const solid=this.solid(x,y)>>>0, air=this.visibleAir(x,y)>>>0, missing=+this.missing(x,y)
+      if(expected){
+        if(expected[i]!==solid||expected[i+1]!==air||expected[i+2]!==missing)return
+      }else{
+        state[i]=solid;state[i+1]=air;state[i+2]=missing
+      }
+      i+=3
+    }
+    return state
+  }
   boundsOf(tile:number){
     // Include the jitter and course offsets used by locate().
     const i=tile%this.across*X,j=Math.floor(tile/this.across)*Y
@@ -241,20 +280,22 @@ export class Bond {
     this.open(x + 1, y, loss); this.open(x - 1, y, loss)
     this.open(x, y + 1, loss); this.open(x, y - 1, loss)
   }
-  private cut(x: number, y: number, before: number, after: number) {
+  private cut(x: number, y: number, before: number, after: number, pieces?:number[]) {
     const idx = y * this.nx + x
     this.changes.set(idx, after >>> 0)
     this.mark(x, y)
     let removed = 0
     for (let n = before & ~after; n; n &= n - 1) {
-      this.fatigue.delete(idx * 32 + first(n))
+      const key=idx * 32 + first(n)
+      this.fatigue.delete(key)
+      pieces?.push(key)
       removed++
     }
     if (this.mortar(x, y)) this.mortarVolume += removed * this.dx * this.dy * this.dz
     return removed
   }
 
-  hit(point: Vector3, radius: number, energy: number) {
+  hit(point: Vector3, radius: number, energy: number, pieces?:Loss, direction?:Vector3) {
     this.mortarVolume = 0
     if (![point.x, point.y, point.z, radius, energy].every(Number.isFinite) || energy <= 0 ||
       radius <= 0 || point.z > .018 || point.z < -this.depth - .018 ||
@@ -273,6 +314,18 @@ export class Bond {
     const right = Math.min(this.nx - 1, Math.ceil(u + 1.35 * r / this.dx))
     const top = Math.min(this.ny - 1, Math.ceil(v + 1.35 * r / this.dy))
     const phase = grain(this.seed, cx + cy * this.nx, ++this.blows) * Math.PI * 2
+    if(direction&&r>=.019){
+      const plate=pryShell(this,point,r,direction,reverse,cx,cy,
+        (x,y,before,after)=>this.cut(x,y,before,after,pieces?.detached))
+      if(plate<0)return 0
+      if(plate>0){
+        // Clear unsupported islands, but never transfer the same blow through
+        // the newly open chamber to a second clay web.
+        const extra=Math.ceil(.13/Math.min(this.dx,this.dy))
+        const loose=this.release(left-extra,bottom-extra,right+extra,top+extra,pieces?.detached)
+        return (plate+loose)*this.dx*this.dy*this.dz
+      }
+    }
     const strength = Math.min(5, energy) * .0155 / this.dz
     let lost = 0
     for (let j = bottom; j <= top; j++) for (let i = left; i <= right; i++) {
@@ -303,16 +356,16 @@ export class Bond {
         z += step
         impulse = net * .94
       }
-      if ((current >>> 0) !== old) lost += this.cut(i, j, old, current)
+      if ((current >>> 0) !== old) lost += this.cut(i, j, old, current,pieces?.crushed)
     }
-    if (lost) lost += this.release(left, bottom, right, top)
+    if (lost) lost += this.release(left, bottom, right, top,pieces?.detached)
     return lost * this.dx * this.dy * this.dz
   }
 
   // Flood the local disturbed zone from its uncut perimeter. Bit propagation
   // in Z joins adjacent cells but cannot jump a factory void. Detached flakes
   // leave the contact field before the next raycast.
-  private release(x0: number, y0: number, x1: number, y1: number) {
+  private release(x0: number, y0: number, x1: number, y1: number, detached?:number[]) {
     x0 = Math.max(0, x0 - 4); y0 = Math.max(0, y0 - 4)
     x1 = Math.min(this.nx - 1, x1 + 4); y1 = Math.min(this.ny - 1, y1 + 4)
     const pitch = x1 - x0 + 3, n = pitch * (y1 - y0 + 3)
@@ -343,7 +396,7 @@ export class Bond {
     let lost = 0
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const p = (j - y0 + 1) * pitch + i - x0 + 1
-      if (solid[p] !== support[p]) lost += this.cut(i, j, solid[p], support[p])
+      if (solid[p] !== support[p]) lost += this.cut(i, j, solid[p], support[p],detached)
     }
     return lost
   }
@@ -366,6 +419,7 @@ export class Bond {
     return { columns: Array.from(this.changes), fatigue: Array.from(this.fatigue), blows: this.blows }
   }
   restore(data: Edits) {
+    recent.delete(this)
     this.dirty.clear()
     this.changes.clear()
     this.fatigue.clear()
@@ -384,6 +438,28 @@ export class Bond {
   }
 }
 
+// Only detailed single-tile meshes can recur between impacts. Keep a small
+// working set of their lattice snapshots and borrow their rendered buffers.
+// Eviction affects CPU work only. Coarse wall sections never enter this cache.
+const stride = X + 2, cells = stride * (Y + 2)
+interface Columns {
+  solid: Uint32Array
+  missing: Uint8Array
+}
+interface TileSnapshot extends Columns {
+  corners: Map<number, number>
+  position: Float32Array
+  color: Float32Array
+  uv: Float32Array
+}
+interface Rebuild extends Columns {
+  id: number
+  origin: number
+  changed: Uint32Array
+  prior?: TileSnapshot
+}
+const recent = new WeakMap<Bond, Map<number, TileSnapshot>>()
+
 // Coarse intact patches are all submitted as one mesh. A chipped patch alone
 // is expanded into a cell-boundary mesh, using the same atlas coordinates.
 export class Surface {
@@ -396,95 +472,118 @@ export class Surface {
   private readonly ranges = new Map<number, number[]>()
   constructor(private readonly wall: Bond) {}
 
-  private readonly corners = new Map<number, number>()
-  private quad(x: number, y: number, z: number, face: number, w = 1, h = 1, run = 1) {
-    // Face codes in local coordinates: +Z -Z +X -X +Y -Y.
+  private corners = new Map<number, number>()
+  private rebuild?: Rebuild
+
+  private vertex(x: number, y: number, z: number, face: number, mortar: boolean, skin: boolean, u: number, v: number) {
     const b = this.wall
+    const i = x + (face === 2 ? 1 : face === 3 ? 0 : u)
+    const j = y + (face === 4 ? 1 : face === 5 ? 0 : v)
+    const k = z + (face === 0 ? 0 : face === 1 ? 1 : face < 4 ? u : v)
+    const hash = j * (b.nx + 1) + i
+    const key = ((hash * 33 + k) * 6 + face) * 2 + +mortar
+    const known = this.corners.get(key)
+    if (known !== undefined) return known
+    const id = this.position.length / 3
+    this.corners.set(key, id)
+    // The block, course, face and material are fixed by the tile and key.
+    // Only the eight neighbouring cells can change the deburring offset.
+    const build = this.rebuild
+    const at = build ? j * stride + i - build.origin : 0
+    const layers = k === 0 ? 1 : 3 << (k - 1)
+    if (build?.prior && !(build.changed[at] & layers)) {
+      const prior = build.prior, old = prior.corners.get(key)
+      if (old !== undefined) {
+        const p = old * 3, t = old * 2
+        this.position.push(prior.position[p], prior.position[p + 1], prior.position[p + 2])
+        this.color.push(prior.color[p], prior.color[p + 1], prior.color[p + 2])
+        this.uv.push(prior.uv[t], prior.uv[t + 1])
+        return id
+      }
+    }
     const course = Math.floor(y / Y)
     const block = Math.floor((x + X * (course & 1)) / (2 * X))
     const origin = block * 2 * X - X * (course & 1)
+    const seed = b.seed + (face === 1 ? 122 : 0)
+    const shade = .64 + .48 * grain(block, course, b.seed)
+    const ochre = grain(block, course, b.seed + 8)
+    const front = k === 0 || k === b.nz
+    const localY = j % Y
+    const localX = (i + ((Math.floor(j / Y) & 1) * X)) % (X * 2)
+    const edge = Math.min(localX, 2 * X - localX, localY, Y - localY)
+    const grainX = grain(hash, k, b.seed + 3) - .5
+    const grainY = grain(hash, k, b.seed + 4) - .5
+    const grainZ = grain(hash, k, b.seed + 5) - .5
+    const boundary = !i || !j || i === b.nx || j === b.ny
+    const jitter = boundary ? 0 : front ? (edge <= 1 ? .40 : .095) : .24
+    let px = i + b.shiftX(i, j) + grainX * jitter
+    let py = j + b.shiftY(i, j) + grainY * jitter
+    let pz = k + (front || boundary ? 0 : grainZ * .34)
+    const missing = build?.missing
+    if (!boundary && (!front || (missing
+      ? missing[at] || missing[at - 1] || missing[at - stride] || missing[at - stride - 1]
+      : b.missing(i, j) || b.missing(i - 1, j) || b.missing(i, j - 1) || b.missing(i - 1, j - 1)))) {
+      // Deburr fractured corners toward their surviving neighbours. Use
+      // the same deformation on every face sharing this lattice point.
+      let ax = 0, ay = 0, az = 0, count = 0
+      for (let m = -1; m <= 0; m++) for (let n = -1; n <= 0; n++) {
+        const solids = build ? build.solid[at + m + n * stride] : b.solid(i + m, j + n)
+        for (let l = -1; l <= 0; l++) if (k + l >= 0 && k + l < b.nz && (solids & (1 << (k + l)))) {
+          ax += m + .5; ay += n + .5; az += l + .5; count++
+        }
+      }
+      if (count > 0 && count !== 4) {
+        const bevel = front ? .52 : .68
+        px += bevel * ax / count; py += bevel * ay / count
+        pz += (front ? .47 + .13 * (3 - count) : .69) * az / count
+      }
+    }
+    this.position.push(px * b.dx - b.width / 2, py * b.dy, -pz * b.dz + b.offset(i, j, k))
+    if (skin) {
+      // The photos have distinctive broken right corners on tiles 1 and
+      // 7. Crop those away, so only a real loss of clay creates a break.
+      const tile = Math.floor(grain(block, course, seed + 11) * 8)
+      const left = .022 + .107 * grain(block, course, seed + 30)
+      const right = (tile === 1 || tile === 7 ? .16 : .023) + .09 * grain(block, course, seed + 32)
+      const bottom = .036 + .041 * grain(block, course, seed + 33)
+      const top = .031 + .049 * grain(block, course, seed + 34)
+      const s = (i - origin - 1) / (X * 2 - 2)
+      const f = (j - Y * course - 1) / (Y - 2)
+      const tx = mix(left, 1 - right, grain(block, course, seed + 1) > .5 ? 1 - s : s)
+      const ty = mix(bottom, 1 - top, grain(block, course, seed + 2) > .5 ? 1 - f : f)
+      this.uv.push(((tile & 1) + tx) * .5, ((tile >> 1) + ty) * .25)
+      const rim = edge <= 1 ? .69 + .26 * grainX : edge === 2 ? .93 : 1
+      const base = clamp(.68 + py * b.dy * 1.6 + grainY * .13, .57, 1)
+      const ao = shade * rim * base * (.94 + .13 * noise(i / 12, j / 8, seed + 44))
+      this.color.push(ao * (1.07 - .16 * ochre), ao * (.69 + .53 * ochre), ao * (.57 + .61 * ochre))
+    } else {
+      const recess = Math.min(k, b.nz - k)
+      const broken = .12 + .89 * Math.exp(-recess * .31)
+      const ao = (front ? (edge ? 1.02 : .66) : broken) * (.93 + grainZ * .32)
+      this.uv.push((face === 2 || face === 3 ? k * b.dz : i * b.dx) * 3.9,
+        (face >= 4 ? k * b.dz : j * b.dy) * 3.9)
+      if (mortar) {
+        const lime = ao * (1.83 + .81 * noise(i / 16, j / 8, seed + 52))
+        this.color.push(lime, lime * 1.04, lime * 1.12)
+      } else {
+        const clay = ao * (1.9 + shade)
+        this.color.push(clay, clay * (.25 + .16 * ochre), clay * (.104 + .09 * ochre))
+      }
+    }
+    return id
+  }
+
+  private quad(x: number, y: number, z: number, face: number, w = 1, h = 1, run = 1) {
+    // Face codes in local coordinates: +Z -Z +X -X +Y -Y.
+    const b = this.wall
     const mortar = b.mortar(x, y)
     const skin = !mortar && ((face === 0 && z === 0) || (face === 1 && z === b.nz - 1))
     const dst = skin ? this.skin : this.core
-    const seed = b.seed + (face === 1 ? 122 : 0)
-    const fired = grain(block, course, b.seed)
-    const shade = .64 + .48 * fired
-    const ochre = grain(block, course, b.seed + 8)
-    const vertex = (u: number, v: number) => {
-      const i = x + (face === 2 ? 1 : face === 3 ? 0 : u)
-      const j = y + (face === 4 ? 1 : face === 5 ? 0 : v)
-      const k = z + (face === 0 ? 0 : face === 1 ? 1 : face < 4 ? u : v)
-      const hash = j * (b.nx + 1) + i
-      const key = ((hash * 33 + k) * 6 + face) * 2 + +mortar
-      const known = this.corners.get(key)
-      if (known !== undefined) return known
-      const id = this.position.length / 3
-      this.corners.set(key, id)
-      const front = k === 0 || k === b.nz
-      const localY = j % Y
-      const localX = (i + ((Math.floor(j / Y) & 1) * X)) % (X * 2)
-      const edge = Math.min(localX, 2 * X - localX, localY, Y - localY)
-      const grainX = grain(hash, k, b.seed + 3) - .5
-      const grainY = grain(hash, k, b.seed + 4) - .5
-      const grainZ = grain(hash, k, b.seed + 5) - .5
-      const boundary = !i || !j || i === b.nx || j === b.ny
-      const jitter = boundary ? 0 : front ? (edge <= 1 ? .40 : .095) : .24
-      let px = i + b.shiftX(i, j) + grainX * jitter
-      let py = j + b.shiftY(i, j) + grainY * jitter
-      let pz = k + (front || boundary ? 0 : grainZ * .34)
-      if (!boundary && (!front || b.missing(i, j) || b.missing(i - 1, j) ||
-        b.missing(i, j - 1) || b.missing(i - 1, j - 1))) {
-        // Deburr fractured corners toward their surviving neighbours. Use
-        // the same deformation on every face sharing this lattice point.
-        let ax = 0, ay = 0, az = 0, count = 0
-        for (let m = -1; m <= 0; m++) for (let n = -1; n <= 0; n++) {
-          const solids = b.solid(i + m, j + n)
-          for (let l = -1; l <= 0; l++) if (k + l >= 0 && k + l < b.nz && (solids & (1 << (k + l)))) {
-            ax += m + .5; ay += n + .5; az += l + .5; count++
-          }
-        }
-        if (count > 0 && count !== 4) {
-          const bevel = front ? .52 : .68
-          px += bevel * ax / count; py += bevel * ay / count
-          pz += (front ? .47 + .13 * (3 - count) : .69) * az / count
-        }
-      }
-      this.position.push(px * b.dx - b.width / 2, py * b.dy, -pz * b.dz + b.offset(i, j, k))
-      if (skin) {
-        // The photos have distinctive broken right corners on tiles 1 and
-        // 7. Crop those away, so only a real loss of clay creates a break.
-        const tile = Math.floor(grain(block, course, seed + 11) * 8)
-        const left = .022 + .107 * grain(block, course, seed + 30)
-        const right = (tile === 1 || tile === 7 ? .16 : .023) + .09 * grain(block, course, seed + 32)
-        const bottom = .036 + .041 * grain(block, course, seed + 33)
-        const top = .031 + .049 * grain(block, course, seed + 34)
-        const s = (i - origin - 1) / (X * 2 - 2)
-        const f = (j - Y * course - 1) / (Y - 2)
-        const tx = mix(left, 1 - right, grain(block, course, seed + 1) > .5 ? 1 - s : s)
-        const ty = mix(bottom, 1 - top, grain(block, course, seed + 2) > .5 ? 1 - f : f)
-        this.uv.push(((tile & 1) + tx) * .5, ((tile >> 1) + ty) * .25)
-        const rim = edge <= 1 ? .69 + .26 * grainX : edge === 2 ? .93 : 1
-        const base = clamp(.68 + py * b.dy * 1.6 + grainY * .13, .57, 1)
-        const ao = shade * rim * base * (.94 + .13 * noise(i / 12, j / 8, seed + 44))
-        this.color.push(ao * (1.07 - .16 * ochre), ao * (.69 + .53 * ochre), ao * (.57 + .61 * ochre))
-      } else {
-        const recess = Math.min(k, b.nz - k)
-        const broken = .12 + .89 * Math.exp(-recess * .31)
-        const ao = (front ? (edge ? 1.02 : .66) : broken) * (.93 + grainZ * .32)
-        this.uv.push((face === 2 || face === 3 ? k * b.dz : i * b.dx) * 3.9,
-          (face >= 4 ? k * b.dz : j * b.dy) * 3.9)
-        if (mortar) {
-          const lime = ao * (1.83 + .81 * noise(i / 16, j / 8, seed + 52))
-          this.color.push(lime, lime * 1.04, lime * 1.12)
-        } else {
-          const clay = ao * (1.9 + shade)
-          this.color.push(clay, clay * (.25 + .16 * ochre), clay * (.104 + .09 * ochre))
-        }
-      }
-      return id
-    }
     const a = face === 2 || face === 3 ? run : w, c = face >= 4 ? run : h
-    const p = vertex(0, 0), q = vertex(a, 0), r = vertex(a, c), s = vertex(0, c)
+    const p = this.vertex(x, y, z, face, mortar, skin, 0, 0)
+    const q = this.vertex(x, y, z, face, mortar, skin, a, 0)
+    const r = this.vertex(x, y, z, face, mortar, skin, a, c)
+    const s = this.vertex(x, y, z, face, mortar, skin, 0, c)
     const splitBottom = a > 1 && (face < 4 && y % Y === 0)
     const splitTop = a > 1 && (face < 4 && ((y + c) % Y === 0 || y + c === b.ny))
     const splitLeft = c > 1 && ((face < 2 || face >= 4) && x % X === 0)
@@ -508,18 +607,19 @@ export class Surface {
       else dst.push(centre, prev, next)
       prev = next
     }
-    if (splitBottom) for (let i = 1; i < a; i++) join(vertex(i, 0))
+    if (splitBottom) for (let i = 1; i < a; i++) join(this.vertex(x, y, z, face, mortar, skin, i, 0))
     join(q)
-    if (splitRight) for (let j = 1; j < c; j++) join(vertex(a, j))
+    if (splitRight) for (let j = 1; j < c; j++) join(this.vertex(x, y, z, face, mortar, skin, a, j))
     join(r)
-    if (splitTop) for (let i = a - 1; i > 0; i--) join(vertex(i, c))
+    if (splitTop) for (let i = a - 1; i > 0; i--) join(this.vertex(x, y, z, face, mortar, skin, i, c))
     join(s)
-    if (splitLeft) for (let j = c - 1; j > 0; j--) join(vertex(0, j))
+    if (splitLeft) for (let j = c - 1; j > 0; j--) join(this.vertex(x, y, z, face, mortar, skin, 0, j))
     join(p)
   }
 
   patch(id: number, detailed: boolean) {
     this.corners.clear()
+    this.rebuild = undefined
     const b = this.wall
     const x0 = (id % b.across) * X, y0 = Math.floor(id / b.across) * Y
     const x1 = Math.min(x0 + X, b.nx), y1 = Math.min(y0 + Y, b.ny)
@@ -540,16 +640,35 @@ export class Surface {
     }
     // Adjacent cells share four neighbours. Compute visibility once for
     // each lattice column, including the surrounding one-cell border.
-    const stride=X+2
-    const airGrid=detailed?new Uint32Array(stride*(Y+2)):null
-    if(airGrid)for(let y=y0-1;y<=y1;y++)for(let x=x0-1;x<=x1;x++){
-      airGrid[(y-y0+1)*stride+x-x0+1]=b.visibleAir(x,y)
+    const airGrid = detailed ? new Uint32Array(cells) : null
+    if (airGrid) {
+      const prior = recent.get(b)?.get(id)
+      const origin = (y0 - 1) * stride + x0 - 1
+      const solid = new Uint32Array(cells), missing = new Uint8Array(cells)
+      const changed = new Uint32Array(cells)
+      for (let y = y0 - 1; y <= y1; y++) for (let x = x0 - 1; x <= x1; x++) {
+        const at = y * stride + x - origin
+        airGrid[at] = b.visibleAir(x, y)
+        solid[at] = b.solid(x, y)
+        missing[at] = +b.missing(x, y)
+        if (!prior) continue
+        // Every removed cell touches four corners in each of two layers.
+        // Changes to the missing flag also affect the exterior surfaces.
+        let mask = prior.solid[at] ^ solid[at]
+        if (prior.missing[at] !== missing[at]) mask |= 1 | (1 << (b.nz - 1))
+        if (!mask) continue
+        changed[at] |= mask
+        if (x < x1) changed[at + 1] |= mask
+        if (y < y1) changed[at + stride] |= mask
+        if (x < x1 && y < y1) changed[at + stride + 1] |= mask
+      }
+      this.rebuild = { id, origin, solid, missing, changed, prior }
     }
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       if (!detailed && x && x < b.nx - 1 && y && y < b.ny - 1) continue
-      const s = b.solid(x, y)
+      const at = (y - y0 + 1) * stride + x - x0 + 1
+      const s = this.rebuild ? this.rebuild.solid[at] : b.solid(x, y)
       if (!s) continue
-      const at=(y-y0+1)*stride+x-x0+1
       const air=airGrid?airGrid[at]:0
       for (let face = detailed ? 0 : 2; face < 6; face++) {
         const neighbour = face === 0 ? (air << 1) | 1 : face === 1 ? (air >>> 1) | (1 << (b.nz - 1)) :
@@ -594,6 +713,23 @@ export class Surface {
     this.coreStart = this.skin.length
     g.computeVertexNormals()
     g.computeBoundingSphere()
+    // Skip initial weathering and unusually fragmented tiles. Each wall
+    // retains at most 16 corner maps, with up to 8192 entries apiece.
+    if (this.rebuild && this.wall.blows > 0 && this.corners.size === this.position.length / 3 && this.corners.size <= 8192) {
+      const { id, solid, missing } = this.rebuild
+      let cache = recent.get(this.wall)
+      if (!cache) recent.set(this.wall, cache = new Map())
+      cache.delete(id)
+      if (cache.size >= 16) cache.delete(cache.keys().next().value!)
+      cache.set(id, {
+        solid, missing, corners: this.corners,
+        position: g.attributes.position.array as Float32Array,
+        color: g.attributes.color.array as Float32Array,
+        uv: g.attributes.uv.array as Float32Array,
+      })
+      this.corners = new Map()
+    }
+    this.rebuild = undefined
     this.position.length = 0; this.color.length = 0; this.uv.length = 0
     this.skin.length = 0; this.core.length = 0
     this.corners.clear()

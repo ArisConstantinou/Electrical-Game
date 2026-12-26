@@ -154,7 +154,13 @@ export class CrewOrders {
       return
     }
     if(pose.action==='mix')return
-    if(pose.action==='chisel')a.motor=.17
+    if(pose.action==='chisel'){
+      a.motor=.17
+      if(m.elapsed===0&&hit&&!hit.render){
+        // Typically zero or one other hammer lands during the wind-up.
+        hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))
+      }
+    }
     // Keep an impact frame even on a slow client. Sample the trowel after
     // the animated wrist has reached the release point on the preceding draw.
     const release=pose.phase>=.70
