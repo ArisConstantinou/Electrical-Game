@@ -13,7 +13,7 @@ const times=[.21,.19,1.12,1.04,1.35,1.18,1.58,1.43,1.12]
 const reach=[.87,.87,.43,.60,.43,.43,.47,.43,.60]
 const supplyNames:Record<string,string>={scoop:'Load sand',empty:'Fill drum',cement:'Scoop cement',tipCement:'Add cement to drum',collect:'Collect mortar',water:'Add water',mix:'Mix mortar',refill:'Refill pail'}
 type Motion={task?:Action,i:number,stage:number,pose:CrewPose,hit?:Aim,duration:number,elapsed:number,applied:boolean}
-type Worker={motion?:Motion,label:string,point:number,blocked:string,motor:number,spray?:SprayJob,misses?:number,stalled?:Aim}
+type Worker={motion?:Motion,source?:Vector3,label:string,point:number,blocked:string,motor:number,spray?:SprayJob,misses?:number,stalled?:Aim}
 const idle=():Worker=>({label:'Available',point:-1,blocked:'',motor:0})
 
 // Orders own only the distribution of work. The masonry, jobs, mortar and
@@ -174,6 +174,10 @@ export class CrewOrders {
       progress:spray?this.sprayProgress(spray):point<0?0:this.work.progress(point)/9
     }))
   }
+  hammerSource(id:number){
+    const worker=this.actors[id]
+    return worker?.motor>0?worker.source:undefined
+  }
   get hammering(){return this.actors.some(a=>a.motor>0)}
   queue(id:number){
     return this.owners.flatMap((owner,i)=>owner===id&&!this.work.jobs[i].secured?[i]:[])
@@ -295,7 +299,7 @@ export class CrewOrders {
     a.label=label
     if(pose.action==='mix')return
     if(hammer&&hit){
-      a.motor=.17
+      a.motor=.17;a.source=pose.target
       if(m.elapsed===0&&!hit.render)hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))
     }
     const release=pose.phase>=.70
@@ -381,7 +385,7 @@ export class CrewOrders {
     }
     if(pose.action==='mix')return
     if(pose.action==='chisel'){
-      a.motor=.17
+      a.motor=.17;a.source=pose.target
       if(m.elapsed===0&&hit&&!hit.render){
         // Typically zero or one other hammer lands during the wind-up.
         hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))

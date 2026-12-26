@@ -1,3 +1,6 @@
+import {MotorSound} from './motor-sound'
+import type {CrewOrders} from './crew-orders'
+
 // The WAVs in public/assets/sfx are already crossfaded for looping.
 const samples = {
   hammer: 'demo-hammer', drill: 'hammer-drill', spray: 'spray-can',
@@ -10,10 +13,7 @@ const tools = new Map<string, Tool>([
   ['hammer', ['hammer', .39, 1]],
   ['crewHammer', ['hammer', .12, .95, 2200]],
   ['drill', ['drill', .38, 1]],
-  ['mixer', ['mixer', .15, 1]],
   ['spray', ['spray', .22, 1]],
-  ['grinder', ['drill', .5, 1.53, 3100]],
-  ['driver', ['drill', .41, .81, 950]],
   ['hose', ['spray', .31, .68, 1450]],
 ])
 
@@ -41,6 +41,8 @@ export class SiteSound {
   private noise!: AudioBuffer
   private clips = new Map<string, AudioBuffer>()
   private voices = new Set<Voice>()
+  private motors?: MotorSound
+  private mixer?: Voice
   private motor?: Voice
   private tool = ''
   private stride = 0
@@ -59,6 +61,7 @@ export class SiteSound {
     if (!this.ctx) {
       try { this.ctx = new AudioContext() } catch { return }
       const ctx = this.ctx
+      this.motors=new MotorSound(ctx)
       this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
       const data = this.noise.getChannelData(0)
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -73,7 +76,7 @@ export class SiteSound {
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
   }
 
-  update(dt: number, walking: number, grounded: boolean, activeTool: string): void {
+  update(dt: number, walking: number, grounded: boolean, activeTool: string, mixing=false, listener?:{x:number,z:number,yaw:number}, crew?:CrewOrders, loaded=true): void {
     if (!this.on || !this.ctx) return
     if (this.ctx.state !== 'running') { this.stop(); return }
     this.stride = grounded && walking > .08 ? this.stride + dt * walking : 0
@@ -83,6 +86,13 @@ export class SiteSound {
       if (this.scoop <= 0) { this.effect('shovel'); this.scoop = .68 }
     } else this.scoop = 0
 
+    // The drum and crew keep working while the player uses a different tool.
+    const drum=this.clips.get('mixer')
+    if(mixing&&drum&&!this.mixer)this.mixer=this.play(drum,.15,1)
+    if(!mixing&&this.mixer){this.release(this.mixer);this.mixer=undefined}
+    const ready=this.motors?.update(activeTool,listener,crew,loaded)
+    if(ready&&(activeTool==='hammer'||activeTool==='drill'))activeTool=''
+    if(!ready&&!activeTool&&crew?.hammering)activeTool='crewHammer'
     const config = tools.get(activeTool)
     const clip = config && (this.clips.get(config[0]) ?? this.noise)
     if (this.tool === activeTool && this.motor?.source.buffer === clip) return
@@ -153,6 +163,8 @@ export class SiteSound {
   }
 
   stop(): void {
+    this.motors?.stop()
+    this.mixer=undefined
     for (const voice of this.voices) this.release(voice)
     this.motor = undefined
     this.tool = ''

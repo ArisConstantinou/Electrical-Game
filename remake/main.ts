@@ -506,10 +506,16 @@ async function main(){
     const a=inspect?null:world.aim()
     if(!inspect)work.sense(a,dt,input.held)
     else{work.contact=null;work.reach='';world.barrier=null}
-    work.update(dt,!observe&&input.held,!observe&&input.pressed,!observe&&input.released)
-    if(observe){work.boxes.show(null);work.guides.visible=false;world.rig.group.visible=false}
+    const power=work.tool==='hammer'||work.tool==='grinder'||work.tool==='drill'||work.tool==='driver'
+    const trigger=power&&!observe&&work.cooldown<=dt&&(input.held||input.pressed)
     const moving=clamp(Math.hypot(p.vx,p.vz)/2.58,0,1)
-    if(!inspect)world.rig.update(dt,{seat:work.pvc.seat,sand:world.station.loaded,wallDistance:a?.distance,tool:work.tool,contactPose:work.hammer,moving,crouch:p.crouch,use:work.tool==='hammer'?input.held:work.working,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:work.active.angle,flick:work.flick,windup:work.windup,loaded:work.loaded,placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
+    const pose=(use:boolean)=>world.rig.update(dt,{seat:work.pvc.seat,sand:world.station.loaded,wallDistance:a?.distance,wallYaw:a?.wall.spec.yaw,tool:work.tool,contactPose:work.hammer,moving,crouch:p.crouch,use,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:work.active.angle,flick:work.flick,windup:work.windup,loaded:work.loaded,placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
+    // Power tools settle against the scene before any cut or fixing can
+    // modify geometry. A released bit can keep spinning without doing work.
+    if(!inspect&&power)pose(trigger)
+    work.update(dt,!observe&&input.held,!observe&&input.pressed,!observe&&input.released,!power||world.rig.atSurface)
+    if(!inspect&&!power)pose(work.working||(!observe&&work.cooldown<=0&&(input.held||input.pressed)))
+    if(observe){work.boxes.show(null);work.guides.visible=false;world.rig.group.visible=false}
     work.afterPose()
     orders.update(dt)
     let spray:T.Vector3|null=null
@@ -521,7 +527,7 @@ async function main(){
     }
     world.water.update(dt,world.rig.tipWorld(new T.Vector3()),spray)
     world.station.update(dt)
-    sound.update(dt,moving,p.grounded,work.working?work.tool:world.station.running?'mixer':orders.hammering?'crewHammer':'')
+    sound.update(dt,moving,p.grounded,trigger||work.working?work.tool:'',world.station.running,p,orders,work.working)
     input.consume();hud(dt)
     if(mode==='play'&&work.done&&!ended)finish()
     world.render(dt)
@@ -546,7 +552,7 @@ async function main(){
   when('help',help);when('design',()=>edit(world.plan.finished?initialPlan:world.plan))
   when('settings',()=>setup(true))
   when('performance',()=>{change('benchmark');disposeExtra=openBenchmark(el('benchmark'),world,home)})
-  when('models',()=>{change('viewer');disposeExtra=openViewer(el('viewer'),world.renderer,world.scene.environment,home)})
+  when('models',()=>{change('viewer');disposeExtra=openViewer(el('viewer'),world.renderer,world.scene.environment,home,sound)})
   when('newSite',()=>edit({...initialPlan,name:'New site',walls:initialPlan.walls.slice(0,1),outlets:initialPlan.outlets.slice(0,1)}))
   when('loadLevel',()=>edit(initialPlan,true))
   for(const button of crewButtons)button.onclick=()=>{orders.resize(Number(button.dataset.crew));refreshCrew()}

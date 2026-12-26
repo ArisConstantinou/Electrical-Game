@@ -16,8 +16,11 @@ The default game starts on the construction site. Choose Finished house on the s
 - Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. Keep the bit on one spot. Fresh clay typically takes 2–3 direct hammer blows. Lean the wide flat blade against it for 3–5 blows to pry off a connected plate. The game saves partial damage. Use the point for smaller cuts. H toggles the plan.
 - Press 5 to seat a box in a recess. L connects recessed PVC between two ends of a clear chase.
 - Press J to assign planned installations to up to three apprentices. Select Me to take a job back. The game prepares apprentice impacts on background threads when available. It checks each piece of wall again at contact so simultaneous cuts stay accurate.
+- The 18V tools are the hammer (4), drill (0), impact driver (V) and grinder (G). Only the large mixer has a power cord. In 3D Models, select Run tool to hear the motor and watch the working parts. When the motor stops, Release 18V slides out the battery and Fit 18V locks it back in. The pack demonstration does not simulate charge depletion.
 - Press Q for the full tool case. Open 3D Models from the main menu to inspect each tool. Performance Test measures a short camera pass over the current site while the shift stays paused.
 - Choose Level Editor for the current site or New Site for a single wall. Save project stores the layout under its name in this browser. Save JSON exports a file for Load Level. Saved shifts include your work and are stored separately.
+
+The four cordless tools use original effects generated with OpenAI Sound. Each motor has its own start, running loop and brake. The player and three apprentices can work simultaneously, with each apprentice heard from their position.
 
 The menu uses the original artwork with the Hillside engine. The shift runs during play and in the three live side panels. Pause and the main menu stop that loop. The model viewer draws on demand and the performance test stops rendering when the test ends.
 

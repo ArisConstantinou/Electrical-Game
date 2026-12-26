@@ -318,6 +318,17 @@ function machine() {
   frame.rod(iron,[-.36,.782,.121],[-.36,.864,.006],.036,18)
   frame.rod(steel,[-.36,.796,.103],[-.36,.876,-.013],.014,12)
 
+  // Fixed mixer supply and moulded cable gland, routed behind the axle.
+  frame.rod(black,[-.514,.61,.143],[-.514,.545,.143],.017,18)
+  for(let i=0;i<5;i++)frame.rod(iron,[-.514,.549+i*.007,.143],[-.514,.552+i*.007,.143],.018,16)
+  const mains=new T.CatmullRomCurve3([
+    [-.514,.55,.143],[-.516,.41,.154],[-.562,.14,.204],[-.596,.014,.249],
+    [-.715,.009,.336],[-.893,.009,.347],[-1.02,.009,.509],[-1.11,.009,.786]
+  ].map(([x,y,z])=>new T.Vector3(x,y,z)))
+  frame.add(new T.TubeGeometry(mains,50,.0075,10),black)
+  frame.rod(black,[-1.11,.009,.786],[-1.134,.028,.855],.019,16)
+  frame.rod(paint,[-1.134,.028,.855],[-1.182,.028,.986],.028,20)
+  frame.rod(black,[-1.182,.028,.986],[-1.335,.01,1.43],.008,12)
   // Engine shroud, ventilation slots, rubber switch boot and recessed buttons.
   frame.block(iron,[-.47,.73,.021],[.2,.278,.365],.025)
   frame.block(paint,[-.474,.726,.021],[.187,.296,.351],.022)

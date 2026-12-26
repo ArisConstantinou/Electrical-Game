@@ -127,6 +127,7 @@ export class World{
       this.targets.add(root);root.updateMatrixWorld(true)
       return {spec,root,body,objects,frontAt:(x:number,y:number)=>this.coat.frontAt(spec.id,x,y)}
     })
+    this.rig.clearance.bind(this.walls,this.structure,this.site.solids,(x,z)=>this.site.ground(x,z))
     this.ready=Promise.all([this.rig.ready,this.crew.ready,this.site.ready,this.interior.ready,...this.coat.kit.pending,...(this.room?.pending??[]),...this.walls.map(w=>w.body.ready)])
   }
   resize(){

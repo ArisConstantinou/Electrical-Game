@@ -28,6 +28,8 @@ function profile(width:number,pointed:boolean,roll:number){
     for(let i=0;i<12;i++)add(r*cos(i*Math.PI/6),r*sin(i*Math.PI/6),z)
     if(z>.50)for(const y of [-.08,-.16])for(const x of [-r,r])add(x,y,z)
   }
+  // Outer corners of the extended-capacity 18 V battery and rubber shoe.
+  for(const z of [.504,.626])for(const x of [-.042,.042])for(const y of [-.214,-.158])add(x,y,z)
   // Match the dropped support grip, including the guard and end cap.
   const a=sideHandleAngle
   for(const [t,r] of [[.06,.013],[.09,.038],[.15,.022],[.208,.026]]){
@@ -81,6 +83,7 @@ export class HammerContact{
   private latched=false
   private lateral=0
   private bracedWall?:Wall
+  get cuttingFace(){return this.bracedWall}
   blocked=false
   visible=true
 

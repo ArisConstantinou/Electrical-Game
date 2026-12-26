@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {WorkerRig} from '../remake/rig'
+import {clearanceCases} from './clearance-cases'
 import {HammerContact} from '../remake/contact'
 import type {WorkingTool,ToolInput} from '../remake/tools'
 import {tools} from '../remake/work'
@@ -21,7 +22,8 @@ async function worker(){
   return new GLTFLoader().parseAsync(glb.buffer,'')
 }
 
-type Arm={upper:T.Bone,fore:T.Bone,hand:T.Bone,upperLength:number,foreLength:number,handNeutral:T.Quaternion}
+type Arm={upper:T.Bone,fore:T.Bone,hand:T.Bone,upperLength:number,foreLength:number,handNeutral:T.Quaternion,
+  fingers:Map<string,{b:T.Bone}>}
 type RigProbe={arms:Arm[],current:WorkingTool}
 const v=()=>new T.Vector3()
 
@@ -42,6 +44,20 @@ export async function armCases(){
     await rig.ready
     const probe=rig as unknown as RigProbe
     assert.equal(probe.arms.length,2)
+    // A rolled glove can stay exactly on its socket while wrapping the
+    // barrel backwards. Measure the actual bones in the operator's view.
+    function checkGrinderGrip(item:WorkingTool){
+      const arm=probe.arms[0]
+      const centre=item.root.localToWorld(item.right.p.clone())
+      const rear=v().set(0,0,1).transformDirection(item.root.matrixWorld)
+      const right=v().set(0,1,0).transformDirection(camera.matrixWorld).cross(rear).normalize()
+      const top=v().crossVectors(rear,right)
+      const digit=(name:string)=>arm.fingers.get(name+'.R')!.b.getWorldPosition(v()).sub(centre)
+      assert.ok(arm.hand.getWorldPosition(v()).sub(centre).dot(right)>.045,'Grinder wrist must approach from the right')
+      assert.ok(digit('middle.02').dot(top)<-.012,'Grinder fingers must curl beneath the barrel')
+      assert.ok(digit('middle.03').dot(right)<-.025,'Grinder fingertips must reach the left side')
+      assert.ok(digit('thumb.03').dot(rear)<-.018,'Grinder thumb must point toward the disc')
+    }
     const skins:T.SkinnedMesh[]=[]
     rig.group.traverseVisible(o=>{if(o instanceof T.SkinnedMesh)skins.push(o)})
     assert.ok(skins.some(s=>!Array.isArray(s.material)&&s.material.name==='Scanned graphite work glove'))
@@ -74,6 +90,7 @@ export async function armCases(){
         if(f<26)continue
         const item=probe.current
         assert.equal(item.root.name,'Operator / '+id)
+        if(id==='grinder')checkGrinderGrip(item)
         for(const [i,a] of probe.arms.entries()){
           const elbow=a.fore.getWorldPosition(v()),wrist=a.hand.getWorldPosition(v())
           assert.ok(Math.abs(a.upper.getWorldPosition(v()).distanceTo(elbow)-a.upperLength)<.00001,id+' upper length')
@@ -130,6 +147,7 @@ export async function armCases(){
           camera.updateMatrixWorld(true)
           const item=probe.current
           assert.equal(item.root.name,'Operator / '+id)
+          if(id==='grinder')checkGrinderGrip(item)
           for(const [i,a] of probe.arms.entries()){
             const grip=i?item.left:item.right
             if(!grip)continue
@@ -145,6 +163,17 @@ export async function armCases(){
           }
           tight++
         }
+      }
+      if(id==='grinder'){
+        camera.rotation.x=T.MathUtils.degToRad(-52)
+        camera.updateMatrixWorld(true)
+        const s={tool:id,distance:.64,wallDistance:.64,time:2,moving:0,crouch:.4,use:true,pulse:0,
+          charge:0,grounded:true,tilt:0,roll:0}
+        rig.update(.3,s)
+        camera.updateMatrixWorld(true)
+        checkGrinderGrip(probe.current)
+        camera.rotation.x=0
+        camera.updateMatrixWorld(true)
       }
     }
     // Drive the equipped model from a real rotated camera instead of
@@ -215,6 +244,7 @@ export async function armCases(){
         checks++
       }
     }
+    clearanceCases(rig,camera)
     console.log(checks,'hammer views keep the sleeve ends outside the screen.')
     console.log(angled,'aimed hammer poses, maximum wrist deflection',Math.round(peakHammer),'degrees.')
     console.log(tight+' additional wall and steep conduit poses passed.')

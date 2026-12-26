@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { buildTool, type WorkingTool } from './tools'
+import type { SiteSound } from './sound'
 import { tools } from './work'
 import { release } from './site-kit'
 
@@ -48,7 +49,7 @@ const style = `
 
 /** Reuse the site's drawing buffer and lighting environment. Every preview
  * owns its own tool, so changing a pose cannot touch the worker's grip. */
-export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.Texture | null, close: () => void): () => void {
+export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.Texture | null, close: () => void, sound: SiteSound): () => void {
   const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`
   host.innerHTML = `<style>${style}</style>
     <header>
@@ -71,6 +72,8 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
         <button data-next aria-label="Next tool">${icon('M9 5l7 7-7 7')}</button>
       </div>
       <button data-variant></button>
+      <button data-run hidden>Run tool</button>
+      <button data-pack hidden>Release 18V</button>
     </footer>`
   const button = (name: string) => host.querySelector<HTMLButtonElement>(`[data-${name}]`)!
   const stage = host.querySelector<HTMLElement>('.stage')!, select = host.querySelector('select')!
@@ -92,8 +95,39 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   let tool: WorkingTool | undefined
   let alternate = false, zoom = 1, diameter = 1, frame = 0, disposed = false
 
+  let travel=0, detached=false, previous=0
+  const packButton=button('pack'),runButton=button('run')
+  let runningUntil=0,brakingUntil=0
+  function stopTest(){
+    runningUntil=brakingUntil=0
+    runButton.textContent='Run tool'
+    sound.stop()
+  }
   function draw() {
     frame = 0
+    const tick=performance.now()
+    const active=tick<runningUntil
+    if(tool?.pack){
+      runButton.disabled=detached||travel>0
+      packButton.disabled=tick<brakingUntil
+      if(brakingUntil){
+        const id=select.value
+        tool.action({tool:id,moving:0,crouch:0,use:active,pulse:.5+.5*Math.sin(tick*.128),distance:Infinity,
+          time:tick*.001,charge:0,grounded:true,tilt:0,roll:0,pointed:alternate},+active)
+        sound.update(0,0,true,active?id:'')
+        if(!active&&runButton.textContent!=='Run tool')runButton.textContent='Run tool'
+        if(tick<brakingUntil)invalidate()
+        else brakingUntil=0
+      }
+    }
+    if(tool?.pack&&travel!==+detached){
+      const now=performance.now(),delta=Math.min(60,now-previous)/520
+      previous=now
+      travel=detached?Math.min(1,travel+delta):Math.max(0,travel-delta)
+      tool.pack(travel)
+      if(travel!==+detached)invalidate()
+      else runButton.disabled=detached
+    }
     const canvas = renderer.domElement.getBoundingClientRect(), area = stage.getBoundingClientRect()
     if (disposed || !area.width || !area.height) return
     const x = area.left - canvas.left + area.width / 2, y = area.top - canvas.top + area.height / 2
@@ -123,6 +157,7 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
     const flat = id === 'shovel' || id === 'trowel' || id === 'grinder'
     const side = flat || ['hammer', 'drill', 'driver', 'hose'].includes(id)
     turn.rotation.set(flat ? 1.08 : .24, side ? 1.26 : -.38, side ? .31 : .09, 'ZXY')
+    if(id==='grinder')turn.rotation.set(.66,.91,1.62,'YXZ')
     zoom = 1
     magnify(1)
   }
@@ -155,9 +190,13 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
     select.selectedIndex = (index + tools.length) % tools.length
     output.value = String(select.selectedIndex + 1).padStart(2, '0') + ' / ' + tools.length
     if (tool) { turn.remove(tool.root); release(tool.root) }
-    // The articulated version exposes the cable socket without the long
-    // first-person lead extending beyond the inspection area.
-    tool = buildTool(select.value, true)
+    stopTest()
+    tool = buildTool(select.value)
+    runButton.hidden=!tool.pack
+    travel=0
+    detached=false
+    packButton.hidden=!tool.pack
+    packButton.textContent='Release 18V'
     alternate = false
     pose()
     reset()
@@ -198,6 +237,7 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   function dispose() {
     if (disposed) return
     disposed = true
+    stopTest()
     abort.abort()
     resize.disconnect()
     cancelAnimationFrame(frame)
@@ -220,6 +260,22 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   button('in').onclick = () => magnify(1.25)
   button('reset').onclick = reset
   select.onchange = () => choose(select.selectedIndex)
+  runButton.onclick=()=>{
+    if(!tool?.pack||detached||travel)return
+    sound.unlock()
+    const now=performance.now()
+    runningUntil=runningUntil>now?now:now+3250
+    brakingUntil=runningUntil+600
+    runButton.textContent=runningUntil>now?'Stop':'Run tool'
+    invalidate()
+  }
+  packButton.onclick=()=>{
+    if(!tool?.pack)return
+    detached=!detached
+    previous=performance.now()
+    packButton.textContent=detached?'Fit 18V':'Release 18V'
+    invalidate()
+  }
   variant.onclick = () => { alternate = !alternate; pose() }
   try { choose(tools.findIndex(([id]) => id === 'hammer')) }
   catch (error) { dispose(); throw error }

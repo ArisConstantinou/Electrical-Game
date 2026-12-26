@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import './free-chase-cases'
+import {powerToolCases,motorCases} from './power-tool-cases'
+powerToolCases()
+await motorCases()
+import {triggerCases} from './trigger-cases'
+await triggerCases()
 import {impactCases} from './impact-cases'
 impactCases()
 import {armCases} from './arm-cases'

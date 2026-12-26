@@ -1,7 +1,11 @@
 import * as T from 'three'
 import {install} from './installation'
 import {initialPlan,widthOf} from './plan'
-import {sideHandleAngle,type HammerContact} from './contact'
+import type {HammerContact} from './contact'
+import {slidePack} from './battery18'
+import {hammer18} from './hammer18'
+import {drill18} from './drill18'
+import {grinder18} from './grinder18'
 import {shovelLoad} from './shovel-load'
 import {clod} from './slurry'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -10,7 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 // Metres. The bit, blade or nozzle marks the origin. +Z points toward the operator.
 // For grips, local +Y runs up the handle and +Z exits toward the heel of the hand.
 export type ToolInput = {
-  sand?:boolean,dig?:number,tipOut?:number,wallDistance?:number,
+  sand?:boolean,dig?:number,tipOut?:number,wallDistance?:number,wallYaw?:number,
   seat?:{roll:number,progress:number}, contactPose?:HammerContact, tool: string, moving: number, crouch: number, use: boolean, pulse: number,
   distance: number, time: number, charge: number, grounded: boolean, tilt: number, roll: number,
   bladeWidth?: number, pointed?: boolean, sprayColor?: string|number, level?: number, placed?:boolean, gang?:1|2, loaded?:boolean, flick?:number, windup?:number
@@ -21,10 +25,11 @@ export interface WorkingTool {
   right:Grip
   left?:Grip
   action:(s:ToolInput, squeeze:number)=>void
+  pack?:(amount:number)=>void
   end:T.Vector3
 }
 
-type Point = [number,number,number]
+export type Point = [number,number,number]
 type Mat = T.MeshStandardMaterial
 const v = (...xyz:Point) => new T.Vector3(...xyz)
 const half = Math.PI/2
@@ -125,7 +130,16 @@ function batch(g:T.Group) {
   }
 }
 
-export function buildTool(id:string,articulatedLead=false):WorkingTool {
+export type PowerKit={
+  tool:WorkingTool,root:T.Group,red:Mat,darkRed:Mat,nylon:Mat,rubber:Mat,slit:Mat,steel:Mat,alloy:Mat,bright:Mat,yellow:Mat,enamel:Mat,green:Mat,
+  v:typeof v,half:number,grip:typeof grip,surface:typeof surface,piece:typeof piece,form:typeof form,rod:typeof rod,pipe:typeof pipe,
+  turned:typeof turned,plate:typeof plate,pivot:typeof pivot,decal:typeof decal,
+  screws:(pos:Point,side?:number,r?:number)=>void,vents:(x:number,y:number,z:number,n:number,s?:number,len?:number,slant?:number)=>void,
+  knurl:(group:T.Group,rad:number,depth:number,z:number,n?:number)=>void,support:(z:number,a:number,scale?:number)=>void,
+  battery:(x:number,y:number,z:number,rx?:number,large?:boolean)=>T.Group
+}
+
+export function buildTool(id:string):WorkingTool {
   const root=new T.Group()
   root.name='Operator / '+id
   const red=surface(0xbd241b,.44), darkRed=surface(0x771b18,.58)
@@ -163,150 +177,14 @@ export function buildTool(id:string,articulatedLead=false):WorkingTool {
     handle.scale.setScalar(scale)
     tool.left=grip([Math.sin(a)*.151*scale,-Math.cos(a)*.151*scale,z],0,0,a,.021*scale,'auxiliary')
   }
+  const kit:PowerKit={root,tool,red,darkRed,nylon,rubber,slit,steel,alloy,bright,yellow,enamel,green,
+    v,half,grip,surface,piece,form,rod,pipe,turned,plate,pivot,decal,screws,vents,knurl,support,
+    battery:(x,y,z,rx=0,large=false)=>slidePack(kit,x,y,z,rx,large)}
   switch(id) {
-    case 'hammer': {
-      // SDS breaker. A parallel anti-vibration cradle isolates the rear grip.
-      const bit=pivot(root,'Indexable SDS shank')
-      const blade=pivot(bit,'Flared cutting edge')
-      const point=pivot(bit,'Point chisel')
-      plate(blade,alloy,[[-.025,0],[.025,0],[.025,.012],[.009,.070],[-.009,.070],[-.025,.012]],.008,[0,0,0],half)
-      plate(blade,bright,[[0,0],[.010,.004],[.010,-.004]],.05,[0,0,.001],0,-half,0,0)
-      rod(point,alloy,.010,.0001,.071,[0,0,.0355])
-      rod(bit,alloy,.010,.009,.256,[0,0,.188],half,0,0,32)
-      rod(bit,steel,.011,.010,.032,[0,0,.29])
-      turned(root,rubber,[[.294,.010],[.294,.027],[.30,.034],[.31,.034],[.312,.032],[.315,.032],[.317,.034],[.327,.034],[.334,.042],[.371,.042],[.377,.036],[.38,.034]])
-      knurl(root,.042,.030,.351,32)
-      rod(root,steel,.035,.035,.013,[0,0,.379])
-      turned(root,nylon,[[.383,.034],[.388,.043],[.397,.046],[.475,.048],[.483,.055],[.508,.055],[.517,.049]])
-      rod(root,alloy,.048,.048,.025,[0,0,.409])
-      for(const z of [.392,.421,.434,.446,.458,.47,.483]) rod(root,rubber,.049,.049,.004,[0,0,z])
-      support(.409,sideHandleAngle)
-      // Tapered magnesium gear housing, offset drive motor and split seam.
-      form(root,nylon,[.108,.118,.169],[0,-.009,.535],.035)
-      form(root,rubber,[.102,.125,.116],[0,-.016,.512],.026)
-      form(root,red,[.113,.194,.151],[0,-.044,.575],.031)
-      form(root,red,[.110,.101,.117],[0,-.113,.556],.023,-.14)
-      form(root,rubber,[.104,.026,.109],[0,-.16,.551],.011,-.14)
-      form(root,darkRed,[.004,.003,.11],[0,.052,.575],.001)
-      form(root,nylon,[.089,.012,.054],[0,.054,.557],.005)
-      rod(root,rubber,.025,.026,.009,[0,.063,.563],0)
-      rod(root,red,.018,.018,.004,[0,.069,.563],0)
-      form(root,nylon,[.012,.013,.042],[0,.075,.563],.003,0,.47)
-      for(let i=-2;i<3;i++) {
-        const a=i*.46
-        form(root,enamel,[.002,.001,.005],[Math.sin(a)*.031,.061,.563-Math.cos(a)*.031],0,0,-a)
-      }
-      for(const side of [-1,1]) {
-        vents(side*.0566,-.084,.546,8,.009,.037,-.35)
-        for(const z of [.533,.614]) for(const y of [.021,-.11]) screws([side*.0566,y,z],side)
-        decal(root,'FERRUM','HX 56   /   SDS  •  MAX',.109,.033,[side*.0567,-.018,.574],0,side*half,0,'#841711')
-        form(root,nylon,[.006,.022,.091],[side*.053,-.129,.56],.003,-.12)
-      }
-      const cradle=pivot(root,'Isolated D frame')
-      for(const y of [.003,-.133]) {
-        form(cradle,rubber,[.063,.052,.046],[0,y,.647],.015)
-        form(cradle,red,[.057,.042,.105],[0,y,.683],.016)
-        for(let i=0;i<3;i++) form(cradle,nylon,[.061,.046,.004],[0,y,.648+.008*i],.001)
-      }
-      form(cradle,nylon,[.046,.162,.051],[0,-.064,.714],.020,-.06)
-      form(cradle,rubber,[.043,.135,.049],[0,-.065,.719],.019,-.06)
-      for(let i=0;i<6;i++) form(cradle,nylon,[.033,.003,.006],[0,-.043-i*.011,.741+i*.0006],.001)
-      const trigger=pivot(root,'Percussion switch',0,-.021,.693)
-      form(trigger,rubber,[.026,.061,.019],[0,-.025,-.009],.006)
-      rod(root,red,.006,.006,.061,[0,.002,.711],0,0,half)
-      rod(root,rubber,.013,.011,.049,[0,-.171,.712],0)
-      if(!articulatedLead)pipe(root,rubber,[[0,-.184,.712],[.006,-.28,.725],[-.016,-.43,.702],[.003,-.67,.65]],.006)
-      decal(root,'HX 56','ACTIVE  /  DAMPING',.044,.022,[0,.0244,.685],-half,0)
-      tool.right=grip([0,-.065,.713],-.06,0,0,.022,'auxiliary')
-      tool.action=(s,k)=>{
-        const travel=.0015*k*(1-s.pulse)
-        bit.position.z=travel
-        bit.rotation.z=s.roll
-        blade.scale.x=T.MathUtils.clamp((s.bladeWidth??.05)/.05,.15,1.8)
-        blade.visible=!s.pointed
-        point.visible=!blade.visible
-        tool.end.z=travel
-        trigger.rotation.x=-.19*k
-        cradle.position.z=0
-        tool.right.p.z=.713+cradle.position.z
-      }
-      break
-    }
+    case 'hammer': hammer18(kit);break
     case 'driver':
-    case 'drill': {
-      const drill=id==='drill'
-      const l=drill?.16:.085
-      const spin=pivot(root,'Chuck and cutting flutes')
-      if(drill) {
-        rod(spin,steel,.0045,.0045,l,[0,0,l*.5])
-        for(let j=0;j<2;j++) {
-          const points:Point[]=[]
-          for(let i=0;i<=200;i++) {
-            const a=.31*i+Math.PI*j
-            points.push([.0045*Math.sin(a),.0045*Math.cos(a),.004+i*.0006])
-          }
-          pipe(spin,alloy,points,.0015,200)
-        }
-        form(spin,bright,[.012,.004,.005],[0,0,.0025],.0003)
-      } else {
-        rod(spin,alloy,.0037,.0037,l,[0,0,l/2],half,0,0,6)
-        rod(spin,bright,.0029,.0006,.009,[0,0,.0045],half,0,0,4)
-        rod(spin,red,.006,.006,.021,[0,0,.05])
-      }
-      const back=l+(drill?.164:.116)
-      turned(spin,alloy,[[l,.005],[l,.014],[l+.01,.018],[l+.015,.021],[l+.036,.021],[l+.044,.026],[l+.046,.026],[l+.046,0]])
-      knurl(spin,.021,.022,l+.027)
-      if(drill) {
-        rod(root,nylon,.03,.03,.038,[0,0,l+.063])
-        knurl(root,.030,.025,l+.063,20)
-        rod(root,bright,.031,.031,.004,[0,0,l+.08])
-      }
-      form(root,red,[.073,.086,.11],[0,-.006,back-.032],.028)
-      form(root,nylon,[.075,.07,.032],[0,0,back+.013],.016)
-      rod(root,rubber,.031,.031,.01,[0,0,back+.031])
-      rod(root,nylon,.023,.023,.006,[0,0,back+.039])
-      for(let i=0;i<7;i++) form(root,slit,[.029,.002,.003],[0,(i-3)*.005,back+.042],.0004)
-      form(root,red,[.044,.143,.055],[0,-.093,back-.018],.014,-.12)
-      form(root,rubber,[.045,.102,.049],[0,-.096,back-.012],.016,-.12)
-      form(root,nylon,[.035,.011,.03],[0,.037,back-.043],.004)
-      const trigger=pivot(root,'Speed trigger',0,-.039,back-.046)
-      form(trigger,rubber,[.029,.037,.018],[0,-.013,-.009],.005)
-      for(const side of [-1,1]) {
-        vents(side*.0365,.006,back-.025,4,.006,.019,-.22)
-        screws([side*.0365,-.023,back-.014],side,.003)
-        decal(root,drill?'D 18':'ID 18',drill?'TWIN  /  SPEED':'IMPACT',.047,.019,[side*.0366,-.005,back-.052],0,side*half,0,'#9b2218')
-      }
-      form(root,red,[.074,.039,.096],[0,-.161,back-.022],.014)
-      form(root,nylon,[.079,.054,.115],[0,-.194,back-.023],.007)
-      form(root,rubber,[.082,.013,.118],[0,-.217,back-.023],.004)
-      form(root,darkRed,[.062,.018,.008],[0,-.183,back+.034],.004)
-      for(let i=0;i<4;i++)form(root,green,[.008,.003,.002],[i*.011-.0165,-.18,back+.038],0)
-      tool.right=grip([0,-.086,back-.016],-.12)
-      tool.action=(s,k)=>{spin.rotation.z=s.time*46*k;trigger.position.z=back-.046+.008*k}
-      break
-    }
-    case 'grinder': {
-      const spin=pivot(root,'Abrasive wheel',0,0,.0625)
-      rod(spin,nylon,.0625,.0625,.004,[0,0,0],0,0,half,64)
-      rod(spin,red,.038,.038,.005,[0,0,0],0,0,half)
-      rod(spin,steel,.018,.018,.02,[0,0,0],0,0,half)
-      for(let j=0;j<4;j++) rod(spin,slit,.003,.003,.021,[0,Math.sin(j*half)*.012,Math.cos(j*half)*.012],0,0,half)
-      const shroud=new T.CylinderGeometry(.067,.067,.035,50,1,true,-half,Math.PI)
-      const guard=nylon.clone()
-      guard.side=T.DoubleSide
-      piece(root,guard,shroud,[0,0,.063],0,0,half)
-      form(root,alloy,[.058,.064,.082],[.041,0,.084],.017)
-      rod(root,red,.032,.031,.15,[.041,0,.184])
-      rod(root,rubber,.029,.03,.106,[.041,0,.303])
-      rod(root,nylon,.032,.032,.026,[.041,0,.358])
-      for(let i=0;i<8;i++)rod(root,nylon,.030,.030,.002,[.041,0,.266+i*.01])
-      form(root,slit,[.027,.013,.036],[.041,.029,.214],.004)
-      decal(root,'FERRUM','AG 125  /  CUT',.089,.020,[.041,.032,.16],-half,0,half)
-      support(.132,-1.16,.86)
-      tool.right=grip([.041,0,.30],-half,0,0,.029)
-      tool.action=(s,k)=>{spin.rotation.x=s.time*97*k}
-      break
-    }
+    case 'drill': drill18(kit,id==='drill');break
+    case 'grinder': grinder18(kit);break
     case 'box': {
       // Carry the same mouldings used at installation. The tool origin is the
       // rear bearing face, 35 mm behind the installed wall datum.
@@ -618,7 +496,7 @@ export function buildTool(id:string,articulatedLead=false):WorkingTool {
   const roll:Record<string,[number,number?]>={
     spring:[.43,-.38],cutter:[.035],spray:[.08],hammer:[-.25,-.13],
     box:[-.205],level:[-.85,.85],trowel:[-2.65],hose:[.19],tape:[.03],
-    drill:[-.08],driver:[-.11],shovel:[.36,-1.305],grinder:[2.68,.68],pvc:[.34,.73]
+    drill:[-.08],driver:[-.11],shovel:[.36,-1.305],grinder:[2.35,.68],pvc:[.34,.73]
   }
   const up=new T.Vector3(0,1,0),[right,left=0]=roll[id]
   tool.right.q.multiply(new T.Quaternion().setFromAxisAngle(up,right))

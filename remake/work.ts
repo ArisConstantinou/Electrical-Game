@@ -115,6 +115,7 @@ export class Work{
   selected=0;removed=0;guided=false;blade=.05;roll=0;tilt=0;pointed=false
   spray=0xf75722; pulse=0;charge=0;held=0;cooldown=0;repeat=0;working=false;tool='hammer'
   atStation=false;holdStopped=false;
+  private drilling?:{wall:Aim['wall'],back:boolean,x:number,y:number,time:number}
   contact:Aim|null=null; reach='';fit=0;aimed=-1
   constructor(public world:World,public report:(msg:string)=>void,public fx:(s:string)=>void){
     world.scene.add(this.guides,this.marks,this.ruler,this.throws.root)
@@ -318,7 +319,7 @@ export class Work{
     this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.24;this.fx('equip')
     if(tool!=='tape'){this.tape=null;this.measured='';while(this.ruler.children.length)disposeGroup(this.ruler.children[0])}
   }
-  cancel(){this.sprayOutline.update(null,1,false);this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
+  cancel(){this.drilling=undefined;this.sprayOutline.update(null,1,false);this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
   addMark(stroke:Stroke){
     const wall=this.world.walls.find(w=>w.spec.id===stroke.id)
     if(wall)this.markings.add(stroke,wall)
@@ -445,12 +446,16 @@ export class Work{
     if(this.tool==='level'&&this.aimed>=0)return (this.jobs[this.aimed].angle*180/Math.PI).toFixed(1)+'°'
     return Math.round(a.distance*100)+' cm'
   }
-  update(dt:number,down:boolean,pressed:boolean,released:boolean){
+  update(dt:number,down:boolean,pressed:boolean,released:boolean,canTouch=true){
     this.flow(dt)
     this.pvc.tick(dt,this.freePipe||this.tool==='hammer'||this.tool==='grinder')
     this.guides.visible=this.guided&&!this.freePipe&&!this.freeBox
     this.cooldown=Math.max(0,this.cooldown-dt);this.pulse=Math.max(0,this.pulse-dt*8)
     this.working=false
+    // Time on a fixing belongs to one physical contact. A spinning motor
+    // cannot bank progress in the air or while sweeping past a protected box.
+    const priorBore=this.drilling
+    this.drilling=undefined
     const t=this.tool
     this.repeat=Math.max(0,this.repeat-dt)
     if(down||pressed)this.held+=dt
@@ -473,7 +478,10 @@ export class Work{
     if(this.atStation){this.working=down;return}
     if(this.holdStopped||this.cooldown>0||(!(down||pressed)&&!(t==='trowel'&&released)))return
     const hit=this.contact
-    if(!hit||this.reach){if(pressed)this.report(this.reach);return}
+    if(!hit||this.reach||!canTouch){
+      if(pressed&&this.reach&&!['hammer','drill','driver','grinder'].includes(t))this.report(this.reach)
+      return
+    }
     if(this.freeBox){
       if(pressed&&!this.casting){
         const prior=this.boxes.items.length
@@ -502,13 +510,15 @@ export class Work{
     const i=this.aimed,j=this.jobs[i],o=this.outlets[i]
     if(j&&this.crewPours.has(i)){if(pressed)this.report('Mortar settling');return}
     if(j&&!j.secured&&this.selected!==i){this.selected=i;this.drawGuide()}
+    if(t==='hammer'||t==='grinder'){
+      if(t==='hammer'&&this.hammer.blocked)return
+      if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058){this.report('Remove the box first');return}
+      if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069){this.report('PVC in this channel');return}
+    }
     this.working=true
     if(this.repeat>0)return
     if(t==='hammer'||t==='grinder'){
       if(this.held<.085&&!pressed)return
-      if(t==='hammer'&&this.hammer.blocked){this.working=false;return}
-      if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058){this.working=false;this.report('Remove the box first');return}
-      if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069){this.working=false;this.report('PVC in this channel');return}
       this.repeat=t==='hammer'?.18:.065
       if(this.cut(hit)){this.pulse=1;this.fx('crumble')}
       else if(t==='hammer')this.pulse=.34
@@ -559,11 +569,17 @@ export class Work{
       this.fx('tape');return
     }
     if(t==='drill'||t==='driver'){
-      if(this.held<.38)return
-      this.holdStopped=true
       if(j&&(Math.hypot(hit.local.x-o.x,hit.local.y-o.y)<.107||distanceToRun(hit.local,this.paths[i])<.055)){
-        this.report('Keep fixings clear of the box and conduit');return
+        this.working=false
+        if(pressed)this.report('Keep fixings clear of the box and conduit')
+        return
       }
+      const {x,y}=hit.local
+      const bore=this.drilling=priorBore&&priorBore.wall===hit.wall&&priorBore.back===hit.back&&
+        Math.hypot(x-priorBore.x,y-priorBore.y)<.012?priorBore:{wall:hit.wall,back:hit.back,x,y,time:0}
+      bore.time+=dt
+      if(bore.time<.38)return
+      this.holdStopped=true
       this.report(this.fixings.act(t,hit.wall,hit.local))
       this.pulse=1;return
     }

@@ -1,5 +1,4 @@
 import * as T from 'three'
-import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {buildTool,type Grip,type WorkingTool} from './tools'
 import {FingerFit} from './grasp'
 import {loosePipe} from './installation'
@@ -30,7 +29,7 @@ class Prop{
   constructor(readonly id:string){
     let source=templates.get(id)
     if(!source){
-      const tool=buildTool(id,true)
+      const tool=buildTool(id)
       templates.set(id,source={tool,nodes:nodes(tool.root),users:0})
     }
     source.users++;this.source=source
@@ -76,81 +75,6 @@ class Prop{
       release(this.source.tool.root)
       templates.delete(this.id)
     }
-  }
-}
-
-// The long first-person cord is static in the player's view. In a full
-// body pose the flex must leave the strain relief, sag under gravity, then
-// return under the inline coupling clipped to the right trouser pocket.
-class HammerLead{
-  readonly root=new T.Group()
-  private plug=new T.Group()
-  private pelvis:T.Object3D
-  private points=Array.from({length:7},()=>new V())
-  private curve=new T.CatmullRomCurve3(this.points)
-  private rings=48
-  private sides=12
-  private shape=new T.BufferGeometry()
-  private path=Array.from({length:this.rings+1},()=>new V())
-  private normal=new V()
-  private tangent=new V()
-  private binormal=new V()
-  private radial=new V()
-  private section=Array.from({length:this.sides},(_,i)=>new T.Vector2(Math.cos(i*2*PI/this.sides),sin(i*2*PI/this.sides)))
-  constructor(model:T.Object3D){
-    this.pelvis=model.getObjectByName('pelvis')!
-    this.root.name='Hammer · hanging flex'
-    const jacket=new T.MeshStandardMaterial({color:0x15191b,roughness:.72})
-    const grip=new T.MeshStandardMaterial({color:0x383c3d,roughness:.54})
-    const band=new T.MeshStandardMaterial({color:0xb53f24,roughness:.55})
-    const count=(this.rings+1)*this.sides,ids:number[]=[]
-    for(const name of ['position','normal'])this.shape.setAttribute(name,new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage))
-    for(let i=0;i<this.rings;i++)for(let j=0;j<this.sides;j++){
-      const a=i*this.sides+j,b=i*this.sides+(j+1)%this.sides
-      ids.push(a,b,a+this.sides,b,b+this.sides,a+this.sides)
-    }
-    this.shape.setIndex(ids)
-    const hose=new T.Mesh(this.shape,jacket)
-    hose.name='H07 · flexible lead';hose.frustumCulled=false
-    const clip=new T.Mesh(new RoundedBoxGeometry(.043,.064,.053,2,.006),grip)
-    const foot=new T.Mesh(new T.CylinderGeometry(.010,.016,.028,16),jacket)
-    const ring=new T.Mesh(new T.CylinderGeometry(.016,.016,.008,16),band)
-    foot.position.y=.008;ring.position.y=.020;clip.position.y=.054
-    this.plug.add(clip,foot,ring);this.root.add(hose,this.plug)
-    this.root.traverse(o=>{if(o instanceof T.Mesh){
-      o.raycast=()=>{};o.castShadow=o.receiveShadow=true
-    }})
-  }
-  update(tool:T.Group,inv:T.Matrix4){
-    const [a,b,c,d,e,f,g]=this.points
-    a.set(0,-.191,.712).applyQuaternion(tool.quaternion).add(tool.position)
-    b.set(0,-.232,.712).applyQuaternion(tool.quaternion).add(tool.position)
-    this.pelvis.updateWorldMatrix(true,false)
-    g.set(-.211,.002,.048).applyMatrix4(this.pelvis.matrixWorld).applyMatrix4(inv)
-    this.plug.position.copy(g)
-    const sag=clamp(.39-.32*a.distanceTo(g),.115,.31)
-    c.copy(b);c.x+=.043;c.y-=.088;c.z+=.022
-    d.lerpVectors(b,g,.46);d.x=Math.max(d.x+.072,.263)
-    d.y=Math.max(.083,Math.min(c.y,g.y)-sag)
-    e.set(.292,d.y+.015,g.z-.018)
-    f.set(g.x+.014,g.y-.067,g.z)
-    const p=this.shape.attributes.position,n=this.shape.attributes.normal
-    this.normal.set(1,0,0)
-    for(let i=0;i<=this.rings;i++)this.curve.getPoint(i/this.rings,this.path[i])
-    for(let i=0;i<=this.rings;i++){
-      const centre=this.path[i]
-      this.tangent.subVectors(this.path[Math.min(this.rings,i+1)],this.path[Math.max(i-1,0)]).normalize()
-      this.binormal.crossVectors(this.tangent,this.normal).normalize()
-      this.normal.crossVectors(this.binormal,this.tangent).normalize()
-      for(let j=0;j<this.sides;j++){
-        const at=i*this.sides+j,r=this.section[j]
-        this.radial.copy(this.normal).multiplyScalar(r.x).addScaledVector(this.binormal,r.y)
-        n.setXYZ(at,this.radial.x,this.radial.y,this.radial.z)
-        this.radial.multiplyScalar(.0055).add(centre)
-        p.setXYZ(at,this.radial.x,this.radial.y,this.radial.z)
-      }
-    }
-    p.needsUpdate=n.needsUpdate=true
   }
 }
 
@@ -375,7 +299,6 @@ export class CrewHands{
   private left:Reach
   private props=new Map<string,Prop>()
   private active?:Prop
-  private flex?:HammerLead
   private flow?:BatchStream
   private run?:{path:T.Vector3[],group:T.Group}
   private inv=new T.Matrix4()
@@ -391,7 +314,6 @@ export class CrewHands{
     // Prepare the first heavy two-handed prop while assembling the worker.
     // Later workers clone its template, preserving independent motion.
     this.props.set('hammer',new Prop('hammer'))
-    this.flex=new HammerLead(model)
   }
   get hammer(){return this.props.get('hammer')?.root}
   update(dt:number,p:CrewPose|null,carrying=false){
@@ -402,7 +324,6 @@ export class CrewHands{
     }
     if(this.active?.id!==p?.tool){
       this.active?.root.removeFromParent()
-      this.flex?.root.removeFromParent()
       this.active=undefined;this.lift=0
     }
     if(!p){
@@ -517,11 +438,6 @@ export class CrewHands{
       this.flow??=new BatchStream(this.model)
       this.flow.show(root,item.end,p,this.inv,this.face,this.time)
     }
-    if(p.tool==='hammer'){
-      this.flex??=new HammerLead(this.model)
-      if(!this.flex.root.parent)this.model.add(this.flex.root)
-      this.flex.update(root,this.inv)
-    }
   }
   tipWorld(out:T.Vector3){
     if(!this.active)return this.model.getWorldPosition(out)
@@ -533,6 +449,5 @@ export class CrewHands{
     this.props.clear()
     this.flow?.dispose();this.flow=undefined
     if(this.run){this.run.group.removeFromParent();release(this.run.group);this.run=undefined}
-    if(this.flex){this.flex.root.removeFromParent();release(this.flex.root);this.flex=undefined}
   }
 }

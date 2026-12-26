@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {FingerFit} from './grasp'
+import {ToolClearance} from './tool-clearance'
 import {fitWorkwear} from './workwear'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import holds from '../src/player/hammerGripPoses.json'
@@ -226,6 +227,12 @@ export class WorkerRig {
   private grounded=true
   private dead=false
   private free=new T.Group()
+  private normal=new V()
+  private faceNormal=new V()
+  private relative=new Q()
+  private workingPoint=new V()
+  readonly clearance=new ToolClearance()
+  atSurface=false
   private anchor=new V()
   private target=new V()
   private turn=new T.Euler(0,0,0,'YXZ')
@@ -308,6 +315,7 @@ export class WorkerRig {
   }
 
   update(dt:number,s:ToolInput) {
+    this.atSurface=false
     if(this.dead)return
     this.lastInput=s
     const t=s.time
@@ -400,6 +408,46 @@ export class WorkerRig {
       item.root.quaternion.copy(s.contactPose.rotation)
       item.root.visible=s.contactPose.visible
     }
+    if(drill&&reach<.55){
+      // Fold the rear of the tool out beside the camera at very close range.
+      const close=1-smooth(.22,.55,reach)
+      item.root.rotation.set(.145+.32*close+.62*drop,.21+.84*close,-.035-.16*close,'YXZ')
+      if(reach<minReach)this.anchor.lerp(this.target.set(.008,-.072-drop,-reach+.044),1-smooth(.29,minReach,reach))
+    }
+    if(grinder){
+      // Cant the battery away from the sight line while leaving the blade
+      // and both hand anchors in one rigid frame. Roll presents the auxiliary
+      // lug to the left hand and keeps the motor over the guarded half.
+      const close=1-smooth(.34,.79,reach)
+      const reachBlend=contact?raised:0
+      const pitch=.29+.42*close+.24*drop
+      const yaw=.37+.47*close+.02*swing
+      item.root.rotation.set(pitch,yaw,1.40+.04*swing,'YXZ')
+      const tip=this.target.set(.015+sway,-.072-drop-.09*close,-Math.min(.67,Math.max(.32,reach-.048)))
+      this.anchor.copy(tip)
+      if(Number.isFinite(reach)){
+        const n=this.normal
+        if(s.wallYaw!==undefined){
+          n.set(Math.sin(s.wallYaw),0,Math.cos(s.wallYaw)).applyQuaternion(this.relative.copy(this.camera.quaternion).invert())
+          if(n.z<0)n.negate()
+        }else n.set(0,0,1)
+        const local=this.faceNormal.copy(n).applyQuaternion(this.relative.copy(item.root.quaternion).invert())
+        const len=Math.max(.001,Math.hypot(local.y,local.z))
+        // In contact, put the tangent point of the 125 mm disc on the aim.
+        const rim=.0625*(local.z-len)-.0018*Math.abs(local.x)
+        const edge=this.target.set(0,-.0625*local.y/len,.0625*(1-local.z/len)).applyQuaternion(item.root.quaternion)
+        edge.negate().z-=reach
+        this.workingPoint.copy(edge)
+        this.anchor.lerp(edge,reachBlend)
+        // The support grip, gearbox and battery must stop against the same
+        // face at oblique angles even when the tool is lowered between cuts.
+        const plane=(x:number,y:number,z:number,r:number)=>local.x*x+local.y*y+local.z*z-r
+        const bound=Math.min(rim,plane(.044,.188,.086,.026),plane(.044,.042,.086,.035),
+          plane(.041,0,.066,.037),plane(.041,0,.38,.064),plane(.041,0,.456,.066))
+        const penetration=this.anchor.dot(n)+reach*n.z+bound
+        if(penetration<0)this.anchor.addScaledVector(n,-penetration)
+      }
+    }
     if(!hammer)this.frameAngle=undefined
     if(shovel){
       // Drive from the D-bar. The blade travels down and forward on
@@ -456,6 +504,14 @@ export class WorkerRig {
     }
     item.root.position.copy(this.anchor)
     item.action(s,this.pressure)
+    // Resolve the complete held model before solving either wrist. No camera
+    // motion, rescaling or independent movement of the hands is involved.
+    const retraction=this.clearance.resolve(item.root,this.camera,hammer&&!swapping?s.contactPose?.cuttingFace:undefined)
+    if(!swapping&&item.root.visible){
+      if(hammer)this.atSurface=!!s.contactPose&&!s.contactPose.blocked&&retraction<.004
+      if(contact&&drill)this.atSurface=item.root.position.distanceTo(this.target.set(0,0,-reach))<.010
+      if(contact&&grinder)this.atSurface=item.root.position.distanceTo(this.workingPoint)<.016
+    }
     this.free.position.set(-.276+.045*swing,-.497+.02*step-drop,-.193-.047*swing)
     for(const child of this.group.children)if(child!==item.root)child.visible=item.root.visible
     if(this.arms.length) {
