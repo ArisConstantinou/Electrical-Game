@@ -1,0 +1,294 @@
+import * as T from 'three'
+import {pipeBed} from './mortar'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { clamp, widthOf, type Outlet, type WallPlan } from './plan'
+import { halfChase, pipeRadius, pipeZ, route } from './route'
+
+export interface Fit {
+  placed: boolean
+  angle: number
+  mortar: number
+  wet: number
+  pipe: boolean
+  bent: boolean
+  cut: boolean
+  secured: boolean
+  ports?: string[]
+}
+
+// Local tooling dimensions are in mm. One batch per finish, unique to this fit.
+const half = Math.PI / 2, turn = 2 * Math.PI
+const resin = 0xe7e3d6, bore = 0x29251e, brass = 0xe9b569
+const throatZ = pipeZ * 1000
+type Point = [number, number, number]
+const vec = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
+class Finish {
+  private readonly parts: T.BufferGeometry[] = []
+  constructor(private readonly recess = 0) {}
+  add(g: T.BufferGeometry, tint: number, x = 0, y = 0, z = 0, rx = 0, rz = 0) {
+    if (rx) g.rotateX(rx)
+    if (rz) g.rotateZ(rz)
+    g.translate(x, y, z)
+    const p = g.getAttribute('position')
+    if (!g.hasAttribute('color')) {
+      const hue = new T.Color(tint)
+      const colors = new T.BufferAttribute(new Float32Array(p.count * 3), 3)
+      for (let i = 0; i < p.count; i++) {
+        let light = 1
+        if (this.recess) {
+          const d = clamp((3 - p.getZ(i)) / 35, 0, 1)
+          const edge = Math.min(this.recess - Math.abs(p.getX(i)), 37 - Math.abs(p.getY(i)))
+          light = (1 - .52 * d) * (1 - .35 * d * clamp((10 - edge) / 9, 0, 1))
+        }
+        colors.setXYZ(i, hue.r * light, hue.g * light, hue.b * light)
+      }
+      g.setAttribute('color', colors)
+    }
+    g.deleteAttribute('uv')
+    this.parts.push(g.index ? g.toNonIndexed() : g)
+  }
+  // Profiles run along the spindle from the base to the face, then down the bore.
+  lathe(tint: number, pos: Point, profile: number[][], rx = half, sides = 28, rz = 0) {
+    const section = profile.map(([r, z]) => new T.Vector2(r, z))
+    this.add(new T.LatheGeometry(section, sides), tint, ...pos, rx, rz)
+  }
+  finish(parent: T.Group, name: string, angle: number, roughness: number, metalness = 0) {
+    if (!this.parts.length) return
+    const g = mergeGeometries(this.parts).scale(.001, .001, .001)
+    const mesh = new T.Mesh(g, new T.MeshStandardMaterial({name, vertexColors: true, roughness, metalness}))
+    mesh.name = name
+    mesh.castShadow = mesh.receiveShadow = true
+    mesh.rotation.z = angle
+    parent.add(mesh)
+  }
+}
+
+function mould(path: T.Path, x: number, y: number, r: number) {
+  path.moveTo(x, y - r)
+  path.absarc(x - r, y - r, r, 0, half, false)
+  path.absarc(-x + r, y - r, r, half, Math.PI, false)
+  path.absarc(-x + r, -y + r, r, Math.PI, half * 3, false)
+  path.absarc(x - r, -y + r, r, half * 3, turn, false)
+  path.closePath()
+  return path
+}
+
+function pressed(shape: T.Shape, depth: number, bevel = 0) {
+  return new T.ExtrudeGeometry(shape, {depth, bevelEnabled: bevel > 0,
+    bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 6})
+}
+
+function backBox(parent: T.Group, h: number, f: Fit) {
+  const body = new Finish(h), metal = new Finish(h)
+  const back = new T.Shape(), rim = new T.Shape()
+  mould(back, h, 37, 5)
+  body.add(pressed(back, 2.4), 0xccc6b7, 0, 0, -35)
+  mould(rim, h - .38, 36.62, 4.62)
+  rim.holes.push(mould(new T.Path(), h - 3.2, 33.8, 2.2))
+  body.add(pressed(rim, 3.5, .38), resin, 0, 0, -.88)
+
+  // Each straight wall is pierced before extrusion. Rounded corner webs stop
+  // exactly at the tangent points, so no hidden shell closes the knockouts.
+  for (let i = 0; i < 4; i++) {
+    const a = i * half, corner = new T.Shape()
+    const cx = (i === 0 || i === 3 ? 1 : -1) * (h - 5), cy = i < 2 ? 32 : -32
+    corner.absarc(cx, cy, 5, a, a + half, false)
+    corner.absarc(cx, cy, 2.6, a + half, a, true)
+    corner.closePath()
+    body.add(pressed(corner, 31.75), resin, 0, 0, -32.6)
+  }
+
+  // Part-scored knockout disks, relieved rings and narrow bridges for the punch.
+  function knockout(p: Point, rx = half, rz = 0) {
+    body.lathe(0x736e60, p, [[10.5, 0], [10.5, .24], [8, .24]], rx, 28, rz)
+    body.lathe(0xd6d0be, p, [[9.55, .1], [9.5, .69], [8.9, .92], [8.3, .92],
+      [8, .5], [7, .33], [0, .33]], rx, 28, rz)
+    for (const side of [-1, 1]) {
+      body.add(new T.BoxGeometry(1.7, 2.4, .75), resin,
+        p[0] + side * 10 * Math.cos(rz), p[1] + side * 10 * Math.sin(rz), p[2], rx - half, rz)
+    }
+  }
+
+  const open = new Set(f.ports)
+  if (f.pipe) open.add('T14')
+  const across = h > 40 ? [-48, -14, 14, 48] : [-14, 14]
+  for (const face of ['T', 'B', 'L', 'R']) {
+    const horizontal = face === 'T' || face === 'B'
+    const angle = face === 'T' ? 0 : face === 'B' ? Math.PI : face === 'L' ? half : -half
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const extent = (horizontal ? h : 37) - 5, edge = horizontal ? 37 : h
+    const plate = new T.Shape()
+    plate.moveTo(-extent, -32.6)
+    plate.lineTo(extent, -32.6)
+    plate.lineTo(extent, -.85)
+    plate.lineTo(-extent, -.85)
+    plate.closePath()
+    for (const offset of horizontal ? across : [-17, 17]) {
+      // Keys use the casing's +X (top/bottom) or +Y (sides) before levelling.
+      const u = face === 'B' || face === 'R' ? -offset : offset
+      const center: Point = [c * u - s * (edge - 2.4), s * u + c * (edge - 2.4), throatZ]
+      if (!open.has(face + offset)) {
+        knockout(center, Math.PI, angle)
+        continue
+      }
+      const hole = new T.Path()
+      hole.absarc(u, throatZ, 10.55, 0, turn, true)
+      plate.holes.push(hole)
+      // A low moulded retaining lip surrounds the pipe, leaving its full
+      // diameter clear. The 6 mm insertion extends beyond the lip into air.
+      body.lathe(resin, center, [[11.2, -.09], [11.2, .37], [10.94, .73], [10.52, .78],
+        [10.32, .56], [10.32, -.08]], Math.PI, 40, angle)
+    }
+    const panel = new T.ExtrudeGeometry(plate, {depth: 2.4, bevelEnabled: false, curveSegments: 20})
+    body.add(panel, resin, -s * edge, c * edge, 0, half, angle)
+  }
+  for (const gang of h > 40 ? [-34, 34] : [0]) {
+    for (const x of [-14, 14]) for (const y of [-16, 16]) knockout([gang + x, y, -32.6])
+    for (const x of [-16, 16]) {
+      const slot = new T.Shape()
+      mould(slot, 5, 2.2, 2.18)
+      body.add(pressed(slot, .42), bore, gang + x, 0, -32.6)
+    }
+  }
+  for (const s of [-1, 1]) {
+    const x = s * (h > 40 ? 60.3 : 30.15)
+    const width = h - Math.abs(x) + 3.8
+    body.add(new RoundedBoxGeometry(width, 10.2, 31, 1, 1.5), 0xdfd9ca,
+      s * (h - 1 - width / 2), 0, -17.25)
+    for (const y of [-5.1, 5.1]) {
+      body.add(new RoundedBoxGeometry(width - 1, 1.1, 27, 1, .42), resin,
+        s * (h - 1.8 - width / 2), y, -19)
+    }
+    body.lathe(resin, [x, 0, -3.2], [[5, 0], [5, 3.2], [4.5, 3.7], [3.1, 3.7]])
+    metal.lathe(brass, [x, 0, -1.6], [[4, 0], [4, 2.55], [3.4, 2.95], [1.9, 2.95],
+      [1.62, 2.58], [1.62, 0]], half, 6)
+    body.lathe(bore, [x, 0, -1.68], [[1.75, 0], [0, 0]], half, 16)
+    for (const z of [-1, -.4, .2, .8])
+      metal.lathe(0xb77b38, [x, 0, z], [[1.75, 0], [1.39, .16], [1.77, .31]], half, 16)
+  }
+  body.finish(parent, 'Moulded back box · knockout webs', f.angle, .64)
+  metal.finish(parent, 'Threaded brass inserts', f.angle, .36, .68)
+}
+
+// One indexed sweep for both box-fed and free-form PVC. All measurements
+// below are in millimetres. Keep the samples and their wall-local depth intact.
+function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean) {
+  const loose = back !== undefined
+  const path: T.Vector3[] = []
+  for (const sample of samples) {
+    const p = sample.clone().sub(parent.position).multiplyScalar(1000)
+    if (!path.length || p.distanceToSquared(path[path.length - 1]) > 1e-10) path.push(p)
+  }
+  const last = path.length - 1
+  if (last < 1) return
+  const frames = path.map((p, i) => {
+    const d = path[Math.min(i + 1, last)].clone().sub(path[Math.max(0, i - 1)]).normalize()
+    if (!d.lengthSq()) d.subVectors(path[i + 1], p).normalize()
+    const x = vec(d.y, -d.x, 0)
+    if (x.lengthSq() < 1e-10) x.set(1, 0, 0)
+    x.normalize()
+    return {p, d, x, z: x.clone().cross(d).normalize()}
+  })
+  // Parallel transport keeps a circular section on sloping or vertical paths.
+  if (loose) {
+    const turnTo = new T.Quaternion()
+    for (let k = 1; k <= last; k++) {
+      const current = frames[k], prior = frames[k - 1]
+      turnTo.setFromUnitVectors(prior.d, current.d)
+      current.x.copy(prior.x).applyQuaternion(turnTo)
+      current.z.crossVectors(current.x, current.d).normalize()
+    }
+  }
+
+  const outer = pipeRadius * 1000, inner = outer - 1.75, sides = 48
+  const mouthRows = loose ? 4 : 2
+  const rings = 2 * (frames.length + mouthRows)
+  const positions = new Float32Array(rings * sides * 3)
+  const colors = new Float32Array(positions.length)
+  const index = new Uint32Array((rings - 4) * sides * 6)
+  const radial = Array.from({length: sides}, (_, i) => {
+    const a = -turn * i / sides
+    return {cos: Math.cos(a), sin: Math.sin(a), cut: .09 * Math.cos(a + .7) + .038 * Math.sin(11 * a)}
+  })
+  const v = new T.Vector3(), tint = new T.Color()
+  let row = 0, cursor = 0
+  function ring(k: number, r: number, start: boolean, lip = false) {
+    const {p, d, x, z} = frames[k]
+    const end = k === 0 || k === last
+    const cap = lip && r !== outer && r !== inner
+    const outside = r === outer
+    const mark = k === 4 || k === last - 3 || k === last - 5
+    const surface = loose ? 0xdcdfe0 : 0xe9e9df
+    const rim = loose ? 0xf0f0eb : k ? 0xe8e5da : 0xb7b2a1
+    tint.setHex(lip ? rim : outside ? mark ? 0x879393 : surface : 0x78746b)
+    // Keep the worker's slightly oblique cut inside the measured endpoints.
+    const inset = loose && end ? Math.min(1, p.distanceTo(path[k ? last - 1 : 1]) * .5) : 0
+    for (let i = 0; i < sides; i++) {
+      const {cos, sin, cut} = radial[i]
+      const a = row * sides + i, b = row * sides + (i + 1) % sides
+      v.copy(p).addScaledVector(x, r * cos).addScaledVector(z, r * sin)
+      const facing = (back ? -1 : 1) * (v.z - p.z) / r
+      if (inset) v.addScaledVector(d, (k ? -1 : 1) * inset * ((cap ? .14 : .34) + cut))
+      v.toArray(positions, a * 3)
+      const shade = lip ? 1 : outside ? (.74 + .26 * facing) * (!loose && k < 3 ? .61 : 1)
+        : loose && end ? .82 : .48
+      colors[a * 3] = tint.r * shade
+      colors[a * 3 + 1] = tint.g * shade
+      colors[a * 3 + 2] = tint.b * shade
+      if (start) continue
+      index[cursor++] = a - sides; index[cursor++] = b - sides; index[cursor++] = a
+      index[cursor++] = b - sides; index[cursor++] = b; index[cursor++] = a
+    }
+    row++
+  }
+  // Opposite winding illuminates the inside of the bore. Separate annular
+  // strips leave both ends open and preserve a sharp break at each cut lip.
+  for (let k = 0; k <= last; k++) ring(k, outer, k === 0)
+  for (let k = last; k >= 0; k--) ring(k, inner, k === last)
+  const mouth = loose ? [inner, inner + .16, outer - .18, outer] : [inner, outer]
+  for (const k of [0, last]) {
+    const profile = k ? mouth.slice().reverse() : mouth
+    profile.forEach((r, i) => ring(k, r, i === 0, true))
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
+  geometry.setIndex(new T.BufferAttribute(index, 1))
+  geometry.scale(.001, .001, .001)
+  geometry.computeVertexNormals()
+  const name = '20 mm PVC · open bore'
+  const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({name, vertexColors: true, roughness: .39}))
+  mesh.name = name
+  mesh.castShadow = mesh.receiveShadow = true
+  parent.add(mesh)
+}
+
+export function loosePipe(path: T.Vector3[], back: boolean): T.Group {
+  const group = new T.Group()
+  group.name = 'Chased PVC · ' + (back ? 'rear' : 'front')
+  conduit(group, path, back)
+  return group
+}
+
+export function saddles(o:Outlet,w:WallPlan,spans:number[][]) {
+  const path=route(o,w)
+  return [.24,.54,.86].map((fraction,i)=>{
+    const at=Math.round((path.length-1)*fraction),p=path[at]
+    const axis=path[at+1].clone().sub(path[at-1]).normalize()
+    const mesh=pipeBed(spans[i][0]||halfChase*2,spans[i][1]||halfChase*2,471+w.id*7+i)
+    const spin=-Math.atan2(axis.x,axis.y)
+    mesh.geometry.rotateZ(spin).translate(p.x-o.x,p.y-o.y,0)
+    return mesh
+  })
+}
+
+export function install(o: Outlet, f: Fit, w: WallPlan): T.Group {
+  const group = new T.Group()
+  group.name = 'First fix · ' + o.gang + 'G'
+  group.position.set(o.x, o.y, 0)
+  const h = widthOf(o) * 500
+  if (f.placed) backBox(group, h, f)
+  if (f.pipe) conduit(group, route(o, w))
+  return group
+}

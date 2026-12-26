@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#131b1c"><title>Wire the House · Hillside</title><link rel="icon" href="data:,">
+</head><body><main id="app">
+<div id="load"><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span></div>
+<canvas id="view" tabindex="0" aria-label="First person construction site"></canvas>
+<section id="home" hidden>
+  <div class="mast"><div class="brand"><i></i> WIRE THE HOUSE</div><span class="over">CYPRUS &nbsp; / &nbsp; FIRST FIX</span></div>
+  <div class="intro">
+    <div class="eyebrow"><em></em><span id="jobName">HILLSIDE VILLA</span></div>
+    <h1>Wire the<br>house<span>.</span></h1>
+    <p id="brief">Chisel the brickwork, open the chases and set the boxes and conduit into the wall.</p>
+    <div class="actions"><button id="begin" class="primary">Start work <b>↗</b></button><button id="design">Site editor <b>⌖</b></button></div>
+    <div class="sub"><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button><button class="audio">Sound on</button></div>
+  </div>
+  <div class="caption"><span>01</span> &nbsp; / &nbsp; RESIDENTIAL &nbsp; · &nbsp; <span class="clock">17:00</span></div>
+</section>
+<section id="hud" hidden>
+  <button id="returnSite" class="glass" hidden>Back to site</button>
+  <button id="observe" class="glass" hidden>Pick up tools · I</button>
+  <div id="order" class="glass"><div class="over" id="phase"></div><strong id="next"></strong><small id="instruction"></small><div class="track"><div id="bar"></div></div></div>
+  <div class="hudtop"><button id="crewOrders"><span><kbd>J</kbd> <strong id="crewLabel">Crew</strong></span><small id="crewStatus"></small></button><button id="pause" aria-label="Pause">Ⅱ</button></div>
+  <div id="reticle"><i></i></div><div id="feedback"></div>
+  <div id="toolInfo" class="glass"><strong id="toolName"></strong><span id="setting"></span></div>
+  <div id="belt" class="glass"></div>
+  <div id="message" hidden></div>
+  <div id="charge" hidden><div></div><i></i></div>
+  <div id="touch">
+    <div id="walk"><i></i></div>
+    <button id="jump" aria-label="Jump">↑</button><button id="crouch">Low</button><button id="use">USE</button>
+    <button id="adjust">Adjust</button>
+  </div>
+</section>
+<section id="panel" hidden><div id="sheet"></div></section>
+<section id="editor" hidden></section>
+</main><script type="module" src="./main.ts"></script></body></html>

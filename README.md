@@ -2,6 +2,24 @@
 
 3D first-person Cyprus electrical first-fix simulator built with Vite, TypeScript and Three.js.
 
+[Play Wire the House](https://arisconstantinou.github.io/Electrical-Game/)
+
+## Hillside
+
+The default game starts on the construction site. Choose Finished house on the start or pause screen for the separate renovation scene. Save each shift from the pause menu.
+
+- Use WASD to walk. Move the mouse to look. M locks the mouse on request and Esc releases it.
+- Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. H toggles the plan.
+- Press 5 to seat a box in a recess. L connects recessed PVC between two ends of a clear chase.
+- Press J to assign planned installations to up to three apprentices. Select Me to take a job back.
+- Press Q for the full tool case. Site editor is on the home screen.
+
+Use `npm ci` and `npm run dev` for the local preview on port 5365. Run `npm run test:remake` for regression checks. The Pages workflow runs `npm run build` and publishes the Hillside entry from `remake/index.html`.
+
+## Original game reference
+
+The earlier project remains available locally under `/Electrical-Game/original/` on the same preview. Its separate build command is `npm run build:original`. The following controls and development notes describe that version.
+
 ```powershell
 npm install
 npm run dev

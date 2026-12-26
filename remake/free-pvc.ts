@@ -1,0 +1,406 @@
+import * as T from 'three'
+import {loosePipe} from './installation'
+import {pipeZ,pipeRadius,clearance,distanceToRun} from './route'
+import {snapPipe,tracePipe,obstruction,type XY} from './tracing'
+import {widthOf} from './plan'
+import {covers,inThroat,lead,ports,type Box,type Links,type Port} from './ports'
+import type {Aim,Wall} from './world'
+import type {Work} from './work'
+import {occupiedByFixture} from './house/renovation'
+
+type Pipe={wall:Wall,back:boolean,path:T.Vector3[],group:T.Group,length:number,age:number,links:Links}
+type End={wall:Wall,back:boolean,point:T.Vector3,box?:Box}
+export type SavedPVC={id:number,back:boolean,xy:number[],links?:Links}
+function dispose(obj:T.Object3D){
+  obj.removeFromParent()
+  obj.traverse(c=>{
+    if(c instanceof T.Mesh){
+      c.geometry.dispose()
+      for(const m of Array.isArray(c.material)?c.material:[c.material])m.dispose()
+    }
+  })
+}
+const invert=(wall:Wall,back:boolean)=>back?-wall.spec.depth-pipeZ:pipeZ
+const pointOf=(p:T.Vector3)=>[p.x,p.y]
+const bucket=(u:number,v:number)=>u*512+v
+// Spatial bins avoid testing every sample of an installed pipe during A*.
+function occupied(paths:T.Vector3[][],radius=.012){
+  const bins=new Map<number,T.Vector3[]>()
+  for(const path of paths)for(const p of path){
+    const x=Math.floor(p.x/.04),y=Math.floor(p.y/.04)
+    for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++){
+      const key=bucket(i,j)
+      let list=bins.get(key)
+      if(!list)bins.set(key,list=[])
+      list.push(p)
+    }
+  }
+  return (x:number,y:number)=>{
+    const pts=bins.get(bucket(Math.floor(x/.04),Math.floor(y/.04)))
+    return !!pts?.some(p=>(p.x-x)**2+(p.y-y)**2<radius**2)
+  }
+}
+
+// Small push-in clips locate the tube against the surviving web. Keep
+// each clip in the open volume and the stem against its measured backing.
+function clips(group:T.Group,wall:Wall,path:T.Vector3[],back:boolean,length:number){
+  const count=Math.ceil(length/.39)
+  const mat=new T.MeshStandardMaterial({color:0x9ba3a0,metalness:.34,roughness:.5})
+  const profile=[[10,-5],[10.75,-5],[11.25,-4.4],[11.25,4.4],[10.75,5],[10,5],[10,-5]]
+    .map(([r,y])=>new T.Vector2(r/1000,y/1000))
+  const facing=back?1:-1
+  let cursor=1,travel=path[1].distanceTo(path[0])
+  for(let i=0;i<count;i++){
+    const goal=(i+.5)/count*length
+    while(cursor<path.length-2&&travel<goal){
+      cursor++;travel+=path[cursor].distanceTo(path[cursor-1])
+    }
+    const p=path[cursor],dir=path[cursor+1].clone().sub(path[cursor-1]).normalize()
+    const d=wall.body.contactDepth(p.x,p.y,back)
+    if(!Number.isFinite(d)||d>=wall.spec.depth-.0001||d<clearance)continue
+    const ring=new T.Mesh(new T.LatheGeometry(profile,40),mat)
+    ring.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir)
+    ring.position.copy(p)
+    ring.name='PVC retaining band'
+    const span=d+pipeZ-.010
+    const pin=new T.Mesh(new T.CylinderGeometry(.0028,.0032,span,16),mat)
+    pin.rotation.x=Math.PI/2
+    pin.position.copy(p);pin.position.z+=facing*(.010+span/2)
+    pin.name='Clip foot'
+    ring.castShadow=ring.receiveShadow=pin.castShadow=pin.receiveShadow=true
+    group.add(ring,pin)
+  }
+}
+
+export class FreePVC {
+  pipes:Pipe[]=[]
+  start:End|null=null
+  private pin?:T.Mesh
+  private warning?:T.Mesh
+  private visible=true
+  // Only steer the prop. The camera always belongs to the player.
+  get seat(){
+    const pipe=this.pipes.at(-1)
+    if(!pipe||pipe.age>=1)return undefined
+    const p=pipe.path.at(-1)!,a=pipe.path[Math.max(0,pipe.path.length-8)]
+    const localX=(pipe.back?-1:1)*(p.x-a.x)
+    const roll=Math.atan2(p.y-a.y,localX)
+    return {roll:roll>Math.PI/2?roll-Math.PI:roll< -Math.PI/2?roll+Math.PI:roll,progress:pipe.age}
+  }
+  constructor(private work:Work){}
+  private clearMarkers(){
+    if(this.pin)dispose(this.pin)
+    if(this.warning)dispose(this.warning)
+    this.pin=this.warning=undefined
+    this.start=null
+  }
+  private ring(wall:Wall,p:XY,back:boolean,color:number){
+    const ring=new T.Mesh(new T.RingGeometry(.012,.016,48),new T.MeshBasicMaterial({color,side:T.DoubleSide,depthWrite:false}))
+    ring.position.set(p.x,p.y,back?-wall.spec.depth-.021:.034)
+    ring.raycast=()=>{}
+    ring.visible=this.visible
+    wall.objects.add(ring)
+    return ring
+  }
+  tick(dt:number,visible:boolean){
+    this.visible=visible
+    if(this.pin)this.pin.visible=visible
+    if(this.warning)this.warning.visible=visible
+    for(const pipe of this.pipes){
+      if(pipe.age>=1)continue
+      pipe.age=Math.min(1,pipe.age+dt/.31)
+      const t=pipe.age
+      pipe.group.position.z=(pipe.back?-1:1)*.059*(1-t*t*(3-2*t))
+      pipe.group.updateMatrixWorld(true)
+    }
+  }
+  private reader(wall:Wall,back:boolean,open:Port[]=[],omit?:Pipe,draft?:Box,extra:T.Vector3[][]=[]){
+    const w=wall.spec,{jobs,outlets,paths,world}=this.work
+    const lines=this.pipes.filter(r=>r!==omit&&r.wall===wall&&r.back===back).map(r=>r.path).concat(extra)
+    const cases=this.work.boxes.items.filter(b=>b.wall===wall&&b.back===back)
+    if(draft)cases.push(draft)
+    if(!back)outlets.forEach((o,i)=>{if(o.wall===w.id&&jobs[i].pipe)lines.push(paths[i])})
+    const blocked=occupied(lines)
+    const boxes=back?[]:outlets.filter((o,i)=>o.wall===w.id&&jobs[i].placed)
+    const mounts=this.work.fixings.serialize().filter(m=>m.wall===w.id&&(m.z< -w.depth/2)===back)
+    return (x:number,y:number)=>{
+      if(Math.abs(x)>w.width/2||y<0||y>w.height||blocked(x,y))return 0
+      for(const b of cases){
+        if(covers(b,{x,y},.002)&&!open.some(p=>p.link.box===b.id&&inThroat(p,x,y)))return 0
+      }
+      if(mounts.some(m=>(x-m.x)**2+(y-m.y)**2<.008**2))return 0
+      if(!back){
+        if(wall.frontAt?.(x,y))return 0
+        if(world.plan.finished&&w.id===1&&occupiedByFixture(x,y))return 0
+        if(boxes.some(o=>Math.abs(x-o.x)<widthOf(o)/2+.002&&Math.abs(y-o.y)<.04))return 0
+      }
+      const depth=wall.body.contactDepth(x,y,back)
+      return depth>=w.depth-.0001?0:depth
+    }
+  }
+  near(hit:Aim,r=.032){
+    let closest:Pipe|undefined
+    for(const pipe of this.pipes){
+      if(pipe.wall!==hit.wall||pipe.back!==hit.back)continue
+      const d=distanceToRun(hit.local,pipe.path)
+      if(d<r){r=d;closest=pipe}
+    }
+    return closest
+  }
+  clashes(wall:Wall,path:T.Vector3[]){
+    const test=occupied(this.pipes.filter(p=>p.wall===wall&&!p.back).map(p=>p.path),pipeRadius*2+.002)
+    return path.some(p=>test(p.x,p.y))
+  }
+  boxBlocked(wall:Wall,x:number,y:number,width:number){
+    return this.pipes.some(r=>r.wall===wall&&!r.back&&r.path.some(p=>Math.abs(p.x-x)<width/2+pipeRadius&&Math.abs(p.y-y)<.037+pipeRadius))
+  }
+  // A chisel corner can hit the curved outside of a pipe while the
+  // crosshair still sees masonry. Query the wall-side profile per probe.
+  private contacts(wall:Wall){
+    const mounted=this.pipes.filter(p=>p.wall===wall)
+    if(!mounted.length){wall.pipeDepth=undefined;return}
+    const grid=new Map<number,{pipe:Pipe,p:T.Vector3}[]>()
+    for(const pipe of mounted)for(const p of pipe.path){
+      const bx=Math.floor(p.x/.026),by=Math.floor(p.y/.026)
+      for(let x=bx-1;x<=bx+1;x++)for(let y=by-1;y<=by+1;y++){
+        const key=bucket(x,y)
+        let bin=grid.get(key)
+        if(!bin)grid.set(key,bin=[])
+        bin.push({pipe,p})
+      }
+    }
+    wall.pipeDepth=(x,y,back)=>{
+      const bin=grid.get(bucket(Math.floor(x/.026),Math.floor(y/.026)))
+      let depth=Infinity
+      if(bin)for(const {pipe,p} of bin){
+        if(pipe.back!==back)continue
+        const radial=.0114**2-(x-p.x)**2-(y-p.y)**2
+        if(radial>0)depth=Math.min(depth,-pipeZ-Math.sqrt(radial)-(back?-1:1)*pipe.group.position.z)
+      }
+      return depth
+    }
+  }
+  private add(wall:Wall,back:boolean,path:T.Vector3[],animate:boolean,links:Links){
+    const group=loosePipe(path,back)
+    const length=path.reduce((sum,p,i)=>i?sum+p.distanceTo(path[i-1]):0,0)
+    clips(group,wall,path,back,length)
+    wall.objects.add(group)
+    this.pipes.push({wall,back,path,group,length,age:animate?0:1,links})
+    this.contacts(wall)
+    if(animate)this.tick(0,true)
+    wall.root.updateMatrixWorld(true)
+    return length
+  }
+  used(id:number){
+    return this.pipes.flatMap(p=>p.links.flatMap(link=>link?.box===id?[link.port]:[]))
+  }
+  forget(box:Box){
+    if(this.start?.box===box)this.clearMarkers()
+  }
+  // Start close enough to retrim a loose end, never cut a hole across
+  // a complete run. The old pipe stays live until all its new ends pass.
+  endsAt(b:Box){
+    const hits:{pipe:Pipe,side:0|1}[]=[]
+    for(const pipe of this.pipes){
+      if(pipe.wall!==b.wall||pipe.back!==b.back)continue
+      for(const side of [0,1] as const){
+        if(!pipe.links[side]&&covers(b,pipe.path[side?pipe.path.length-1:0],.022))hits.push({pipe,side})
+      }
+    }
+    return hits
+  }
+  boxConflict(b:Box){
+    for(const pipe of this.pipes){
+      if(pipe.wall!==b.wall||pipe.back!==b.back)continue
+      const first=!pipe.links[0]&&covers(b,pipe.path[0],.022),last=!pipe.links[1]&&covers(b,pipe.path.at(-1)!,.022)
+      if(first&&last)return 'Keep at least one end outside the box'
+      if(!first&&!last&&pipe.path.some(p=>covers(b,p,.012)))return 'PVC crosses this recess · L then R to lift'
+    }
+    return ''
+  }
+  private endpoint(wall:Wall,back:boolean,p:XY){
+    const hit=this.work.boxes.items.find(b=>b.wall===wall&&b.back===back&&covers(b,p,.014))
+    return hit
+  }
+  private options(box:Box,aim:XY,toward:XY,read:(x:number,y:number)=>number,extra:string[]=[]){
+    const taken=this.used(box.id).concat(extra)
+    const dir=new T.Vector3(toward.x-box.x,toward.y-box.y,0).normalize()
+    const pick=Math.hypot(aim.x-box.x,aim.y-box.y)
+    // A centred click chooses the side facing the run. A precise click
+    // near the rim gives that knockout priority, even for a return bend.
+    const rank=(p:Port)=>{
+      const face=lead(p,.006)
+      return Math.hypot(face.x-aim.x,face.y-aim.y)-(pick<.021?.085:.018)*dir.dot(p.normal)
+    }
+    return ports(box).filter(p=>{
+      if(taken.includes(p.link.port))return false
+      for(const distance of [.01,.016,.022]){
+        const v=lead(p,distance)
+        for(const offset of [-.0115,0,.0115]){
+          const d=read(v.x+p.normal.y*offset,v.y-p.normal.x*offset)
+          if(!(d>=clearance&&Number.isFinite(d)))return false
+        }
+      }
+      return true
+    }).sort((a,b)=>rank(a)-rank(b))
+  }
+  private connect(start:End,goal:T.Vector3,endBox?:Box){
+    const {wall,back,box}=start,{width,height}=wall.spec,z=invert(wall,back)
+    const read=this.reader(wall,back)
+    const first=box?this.options(box,start.point,goal,read):[undefined]
+    const last=endBox?this.options(endBox,goal,start.point,read):[undefined]
+    const invalid=(error:string,problem?:XY)=>({path:[] as T.Vector3[],error,problem,links:[null,null] as Links})
+    if(box&&box===endBox)return invalid('Choose another box or a chase end')
+    if(!first.length||!last.length)return invalid('Widen the chase beside a free box entry',!first.length?start.point:goal)
+    let issue:ReturnType<typeof invalid>|undefined
+    // Try preferred pairs first. This also handles a route that initially
+    // turns away from the destination, and two runs entering the same box.
+    for(let n=0;n<first.length+last.length-1;n++)for(let i=0;i<first.length;i++){
+      if(n<i||n-i>=last.length)continue
+      const a=first[i],b=last[n-i]
+      const open=[a,b].filter((p):p is Port=>!!p)
+      const verify=open.length?this.reader(wall,back,open):read
+      const result=tracePipe(start.point,goal,width,height,read,z,a,b,verify)
+      if(!result.error)return {...result,links:[a?.link??null,b?.link??null] as Links}
+      issue??=invalid(result.error,result.problem)
+    }
+    return issue!
+  }
+  refit(b:Box){
+    const {wall,back}=b,{width,height}=wall.spec
+    const changes:{pipe:Pipe,path:T.Vector3[],links:Links}[]=[]
+    const punched:string[]=[]
+    const ends=this.endsAt(b)
+    for(const {pipe,side} of ends){
+      const old=side?pipe.path.slice().reverse():pipe.path
+      const read=this.reader(wall,back,[],pipe,b,changes.map(c=>c.path))
+      const farLink=pipe.links[side?0:1]
+      const far=this.work.boxes.items.find(x=>x.id===farLink?.box)
+      const farPort=far&&ports(far).find(p=>p.link.port===farLink!.port)
+      // Preserve the rest of the user's run, including any bends, clips
+      // and the precise knockout on an already connected distant box.
+      let k=1
+      while(k<old.length-1&&Math.hypot(old[k].x-b.x,old[k].y-b.y)<.155)k++
+      if(old[k].distanceTo(old.at(-1)!)<.075)k=old.length-1
+      const whole=k===old.length-1
+      const choices=this.options(b,old[0],old[k],read,punched)
+      for(const port of choices){
+        const verify=this.reader(wall,back,farPort?[port,farPort]:[port],pipe,b,changes.map(c=>c.path))
+        const trace=tracePipe(old[0],old[k],width,height,read,invert(wall,back),port,whole?farPort:undefined,verify)
+        if(trace.error)continue
+        const path=trace.path
+        if(!whole){
+          const end=path.at(-1)!
+          if(end.distanceTo(old[k])>.006)continue
+          path[path.length-1]=old[k]
+          for(let j=k+1;j<old.length;j++)path.push(old[j])
+        }
+        if(path.some((p,i)=>i&&p.distanceTo(path[i-1])>.0041)||obstruction(path,verify))continue
+        const links:Links=[...pipe.links]
+        links[side]=port.link
+        if(side)path.reverse()
+        changes.push({pipe,path,links});punched.push(port.link.port)
+        break
+      }
+      if(changes.length===0||changes.at(-1)!.pipe!==pipe)return {error:'Cannot seat PVC · widen beside the box or lift the pipe',count:0}
+    }
+    for(const {pipe,path,links} of changes){
+      const index=this.pipes.indexOf(pipe)
+      this.pipes.splice(index,1)
+      dispose(pipe.group)
+      this.add(wall,back,path,false,links)
+      this.pipes.splice(index,0,this.pipes.pop()!)
+    }
+    if(this.start&&this.start.wall===wall&&this.start.back===back&&covers(b,this.start.point,.014))this.clearMarkers()
+    return {error:'',count:changes.length}
+  }
+  place(hit:Aim){
+    const {wall,back,local}=hit,{width,height}=wall.spec
+    if(this.start&&(wall!==this.start.wall||back!==this.start.back))return 'Stay on this wall face · R cancels the start'
+    const read=this.reader(wall,back),z=invert(wall,back)
+    if(this.warning){dispose(this.warning);this.warning=undefined}
+    const box=this.endpoint(wall,back,local)
+    if(!this.start){
+      if(box){
+        const picks=this.options(box,local,local,read)
+        if(!picks.length)return 'Open a chase at a free box entry'
+        this.start={wall,back,box,point:local.clone()}
+        this.pin=this.ring(wall,box,back,0x68ffcf)
+        return 'Box selected · click another box or the end of the chase'
+      }
+      const point=snapPipe(local,width,height,read,z)
+      if(!point)return this.near(hit)?'PVC already here · R to lift it':'Open a wider, deeper start · 32 mm deep'
+      this.start={wall,back,point}
+      this.pin=this.ring(wall,point,back,0x68ffcf)
+      return 'Start set · select the other end'
+    }
+    const result=this.connect(this.start,local,box)
+    if(result.error){
+      if(result.problem)this.warning=this.ring(wall,result.problem,back,0xff6223)
+      return result.error
+    }
+    const length=this.add(wall,back,result.path,true,result.links)
+    const linked=result.links.flatMap(link=>link?[link.box]:[])
+    this.work.boxes.refresh(new Set(linked))
+    this.clearMarkers()
+    return (linked.length===2?'Boxes connected':linked.length?'PVC connected':'PVC seated')+' · '+Math.round(length*1000)+' mm'
+  }
+  adjust(hit:Aim|null){
+    if(this.start){this.clearMarkers();return 'Start cleared'}
+    if(!hit||hit.distance>1.3)return 'Aim at a fitted pipe in reach'
+    const pipe=this.near(hit)
+    if(!pipe)return 'Aim at the pipe you want to lift'
+    this.pipes.splice(this.pipes.indexOf(pipe),1)
+    dispose(pipe.group)
+    this.contacts(pipe.wall)
+    this.work.boxes.refresh(new Set(pipe.links.flatMap(link=>link?[link.box]:[])))
+    return 'PVC lifted · chase preserved'
+  }
+  readout(hit:Aim){
+    const pipe=this.near(hit,.018)
+    if(pipe&&!this.start)return Math.round(pipe.length*1000)+' mm PVC · '+(this.work.tool==='pvc'?'R to lift':'L then R to lift')
+    const {wall,back,local:p}=hit
+    if(this.start&&(this.start.wall!==wall||this.start.back!==back))return 'Return to the same face · R cancels'
+    const box=this.endpoint(wall,back,p)
+    if(box)return box.gang+'G · '+(this.start?.box===box?'Select a different end':this.start?'Click to connect':'Click to start here')
+    const d=wall.body.contactDepth(p.x,p.y,back)
+    if(!Number.isFinite(d)||d>=wall.spec.depth-.0001)return 'No backing'
+    const hint=d>=clearance&&!hit.render?(this.start?'Select end':'Select start'):'Aim into the chase'
+    return hint+' · '+Math.max(0,Math.round(d*1000))+' mm'
+  }
+  save():SavedPVC[]{
+    return this.pipes.map(p=>({id:p.wall.spec.id,back:p.back,xy:p.path.flatMap(pointOf),links:p.links}))
+  }
+  restore(data:SavedPVC[]=[]){
+    this.clearMarkers()
+    const changed=new Set(this.pipes.flatMap(p=>p.links.flatMap(l=>l?[l.box]:[])))
+    for(const p of this.pipes){
+      p.wall.pipeDepth=undefined
+      if(p.group.parent)dispose(p.group)
+    }
+    this.pipes=[]
+    for(const item of Array.isArray(data)?data:[]){
+      const wall=this.work.world.walls.find(w=>w.spec.id===item?.id)
+      if(!wall||typeof item.back!=='boolean'||!Array.isArray(item.xy)||item.xy.length<4||item.xy.length%2||!item.xy.every(Number.isFinite))continue
+      const path:T.Vector3[]=[],z=invert(wall,item.back)
+      for(let i=0;i<item.xy.length;i+=2)path.push(new T.Vector3(item.xy[i],item.xy[i+1],z))
+      if(path.some((p,i)=>i&&p.distanceTo(path[i-1])>.0041))continue
+      const links:Links=item.links??[null,null]
+      if(!Array.isArray(links)||links.length!==2||links[0]&&links[0].box===links[1]?.box)continue
+      const open:Port[]=[]
+      const valid=links.every((link,index)=>{
+        if(link===null)return true
+        const box=this.work.boxes.items.find(b=>b.id===link?.box&&b.wall===wall&&b.back===item.back)
+        if(!box||this.used(box.id).includes(link.port))return false
+        const p=ports(box).find(p=>p.link.port===link.port)
+        if(!p||p.tip.distanceTo(path[index?path.length-1:0])>1e-6)return false
+        open.push(p)
+        return true
+      })
+      if(!valid||obstruction(path,this.reader(wall,item.back,open)))continue
+      this.add(wall,item.back,path,false,links)
+      for(const p of open)changed.add(p.link.box)
+    }
+    this.work.boxes.refresh(changed)
+  }
+}

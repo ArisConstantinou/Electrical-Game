@@ -1,0 +1,187 @@
+.wh-editor {
+  --ed-panel: #172625;
+  --ed-line: #ffffff20;
+  --ed-ink: #0e1c1c;
+  --ed-text: #f5f2e7;
+  --ed-dim: #b6c8c0;
+  --ed-signal: #ff743c;
+  --ed-number: ui-monospace, Consolas, monospace;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) clamp(304px, 26vw, 370px);
+  background: var(--ed-ink);
+  color: var(--ed-text);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  font: 16px/1.35 "Segoe UI", Arial, sans-serif;
+  color-scheme: dark;
+  outline: none;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.wh-editor *, .wh-editor *::before { box-sizing: border-box }
+.wh-editor :is(header, nav, footer, .wh-row, .wh-group, .wh-status) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wh-editor button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 8px;
+  font: 600 14px/1.25 "Segoe UI", Arial, sans-serif;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ed-text);
+  white-space: nowrap;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.wh-editor button:disabled { opacity: .38; cursor: default }
+.wh-editor button:hover:enabled { background: #ffffff14; outline: none }
+.wh-editor :is(button,input,select,canvas):focus-visible { outline: 2px solid #ffc7a6; outline-offset: -2px }
+.wh-editor button[aria-pressed=true] { background: #ff743c21; color: #ffac7e; border-color: #ff743c55 }
+.wh-editor svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; flex-shrink: 0 }
+.wh-editor :is(input:not([type=range]),select) {
+  min-width: 0;
+  min-height: 39px;
+  font: 15px var(--ed-number);
+  background: var(--ed-ink);
+  color: var(--ed-text);
+  border: 1px solid var(--ed-line);
+  border-radius: 6px;
+  padding: 6px;
+  user-select: text;
+}
+.wh-editor header { grid-column: 1/-1; background: var(--ed-panel); padding: 12px 20px; border-bottom: 1px solid var(--ed-line); gap: 16px }
+.wh-editor .wh-title { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.wh-editor :is(h3,.wh-title span) { font: 700 12px/1.4 "Segoe UI", Arial, sans-serif; text-transform: uppercase; letter-spacing: .12em; color: var(--ed-dim); margin: 0 }
+.wh-editor .wh-title span { margin-left: 5px }
+.wh-editor .wh-title input[data-field] { width: min(100%, 42ch); min-height: 28px; padding: 2px 4px; background: transparent; border-color: transparent; font: 600 18px/1.2 "Segoe UI", Arial, sans-serif }
+.wh-editor .wh-title input:hover { border-color: var(--ed-line) }
+.wh-editor .wh-group { background: var(--ed-ink); padding: 3px; border: 1px solid var(--ed-line); border-radius: 10px; gap: 1px }
+.wh-editor button[data-action=apply] { padding: 12px 25px; background: var(--ed-signal); color: #221d14; font-size: 16px }
+.wh-editor button[data-action=apply]:hover:enabled { background: #ff935e }
+.wh-editor button[data-action=apply] svg { fill: currentColor; stroke: none }
+.wh-editor .wh-board { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto }
+.wh-editor nav { padding: 12px 16px; justify-content: space-between; background: #142220; border-bottom: 1px solid var(--ed-line) }
+.wh-editor nav button { padding: 9px 13px }
+.wh-editor nav label { display: flex; align-items: center; gap: 8px; color: var(--ed-dim); font-size: 14px }
+.wh-editor .wh-sheet { position: relative; overflow: hidden }
+.wh-editor canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none }
+.wh-editor canvas:focus { outline: none }
+.wh-editor .wh-zoom { position: absolute; bottom: 12px; right: 12px; box-shadow: 0 4px 10px #0002 }
+.wh-editor .wh-status { min-height: 42px; padding: 8px 18px; border-top: 1px solid var(--ed-line); justify-content: space-between; color: var(--ed-dim); font-size: 14px }
+.wh-editor .wh-status output { color: #a4d8c0; font: 13px var(--ed-number); white-space: pre }
+.wh-editor .wh-status .wh-error { color: #ffac7e; font-weight: 600 }
+.wh-editor aside { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--ed-panel); border-left: 1px solid var(--ed-line) }
+.wh-editor .wh-scroll { overflow: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #62726e transparent }
+.wh-editor section { padding: 18px 20px; border-bottom: 1px solid var(--ed-line) }
+.wh-editor h2 { margin: 0 auto 0 0; font-size: 21px; line-height: 1.2; letter-spacing: -.025em }
+.wh-editor p { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: var(--ed-dim) }
+.wh-editor dl { display: flex; gap: 10px; margin: 18px 0 0 }
+.wh-editor dl div { flex: 1; border-left: 2px solid #7ab59d; padding-left: 8px }
+.wh-editor dt, .wh-editor .wh-fields label { font-size: 12px; font-weight: 600; color: var(--ed-dim) }
+.wh-editor dd { margin: 4px 0 0; font: 17px var(--ed-number) }
+.wh-editor .wh-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px 6px; margin-top: 13px }
+.wh-editor .wh-fields :is(input,select) { width: 100%; margin-top: 4px }
+.wh-editor .wh-fields select { font: 14px "Segoe UI", Arial, sans-serif }
+.wh-editor .wh-chase { grid-template-columns: repeat(2,minmax(0,1fr)) auto; align-items: end; margin-top: 10px }
+.wh-editor .wh-chase button { min-height: 39px; color: #ffae82; border-color: var(--ed-line) }
+.wh-editor .wh-run-hint { margin-top: 5px; font-size: 12px; color: var(--ed-dim) }
+.wh-editor .wh-row button { background: #ffffff0a; border: 1px solid var(--ed-line) }
+.wh-editor [data-action=delete] { color: #ffae91 }
+.wh-editor .wh-elevation-title { margin-top: 16px; font-size: 14px; color: var(--ed-dim); justify-content: space-between }
+.wh-editor .wh-elevation-title button { border-color: transparent; background: none; color: #ffae82 }
+.wh-editor .wh-elevation { display: grid; place-items: center; min-width: 0; height: 112px; margin: 10px 7px 4px }
+.wh-editor .wh-face { position: relative; width: 100%; background-color: #203635; background-image: linear-gradient(#ffffff17 1px, transparent 1px), linear-gradient(90deg, #ffffff17 1px, transparent 1px); background-size: 22px 12px; border: 1px solid #91b5a8 }
+.wh-editor svg.wh-routes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; stroke: #9bdbc3; stroke-width: 1.8px }
+.wh-editor .wh-routes .wh-selected { stroke: #ffb27b; stroke-width: 2.5px }
+.wh-editor .wh-face button {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px;
+  border-radius: 50%;
+  border-color: var(--ed-signal);
+  background: var(--ed-ink);
+  font: 600 13px var(--ed-number);
+  cursor: move;
+  touch-action: none;
+}
+.wh-editor .wh-face button:is([aria-pressed=true],:enabled:hover) { background: var(--ed-signal); color: var(--ed-ink); z-index: 1 }
+.wh-editor .wh-face button[data-pin][data-short] {
+  font-size: 0;
+  background: radial-gradient(circle, var(--ed-signal) 2px, transparent 3px);
+  border-color: transparent;
+}
+.wh-editor .wh-face button[data-short]::after {
+  content: attr(data-short);
+  position: absolute;
+  top: calc(50% + 4px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ed-ink);
+  color: var(--ed-text);
+  font: 600 12px var(--ed-number);
+  pointer-events: none;
+}
+.wh-editor .wh-face button[data-short][aria-pressed=true]::after { background: var(--ed-signal); color: var(--ed-ink) }
+.wh-editor .wh-light label { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; font-weight: 600; gap: 9px }
+.wh-editor .wh-light svg { color: #ffba78 }
+.wh-editor .wh-light output { font: 15px var(--ed-number); color: #ffbe88 }
+.wh-editor .wh-light input { grid-column: 1/-1; margin: 0; accent-color: var(--ed-signal); width: 100%; min-height: 28px; touch-action: none }
+.wh-editor .wh-list h3 { margin-bottom: 8px }
+.wh-editor .wh-list button + h3 { margin-top: 22px }
+.wh-editor .wh-list button { width: 100%; justify-content: flex-start; gap: 10px; min-height: 44px }
+.wh-editor .wh-list button span { margin-left: auto; font: 13px var(--ed-number); color: var(--ed-dim) }
+.wh-editor .wh-list b { color: #ffad7c; font: 14px var(--ed-number) }
+.wh-editor footer { border-top: 1px solid var(--ed-line); padding: 12px 16px }
+.wh-editor footer button { flex: 1; border-color: var(--ed-line) }
+@media (max-width: 940px), (max-height: 560px) {
+  .wh-editor { grid-template-columns: minmax(0,1fr) 276px }
+  .wh-editor header { padding: 6px 12px; gap: 8px }
+  .wh-editor nav { padding: 6px 10px }
+  .wh-editor nav button { padding: 8px }
+  .wh-editor nav label span, .wh-editor .wh-status output { display: none }
+  .wh-editor section { padding: 12px }
+  .wh-editor footer { padding: 8px }
+  .wh-editor .wh-status { padding: 5px 12px; min-height: 36px }
+}
+@media (max-width: 800px), (max-height: 560px) {
+  .wh-editor nav button { flex-direction: column; gap: 2px; padding: 4px 9px; font-size: 12px }
+  .wh-editor .wh-zoom { bottom: 6px; right: 6px }
+}
+@media (max-width: 700px) and (min-height: 561px), (max-width: 600px) {
+  .wh-editor { grid-template: auto minmax(0,1fr) min(37%, 335px) / minmax(0,1fr) }
+  .wh-editor aside { border-top: 1px solid var(--ed-line); border-left: none }
+  .wh-editor :is(header, nav) { padding: 5px 7px; gap: 4px }
+  .wh-editor button[data-action=apply] { padding: 10px }
+  .wh-editor .wh-title input[data-field] { font-size: 16px }
+  .wh-editor .wh-title span { letter-spacing: .04em }
+  .wh-editor .wh-zoom { flex-direction: column }
+  .wh-editor .wh-fields :is(select,input) { font-size: 16px }
+  .wh-editor section { padding: 10px 14px }
+  .wh-editor dl { margin-top: 12px }
+  .wh-editor .wh-status { font-size: 13px }
+  .wh-editor h2 { font-size: 18px }
+  .wh-editor nav button { padding: 4px 7px }
+  .wh-editor [data-field=snap] { font-size: 14px; padding: 5px 2px }
+}
+@media (max-width: 370px), (max-height: 560px) and (max-width: 715px) {
+  .wh-editor nav button { padding: 4px }
+  .wh-editor [data-action=apply] span, .wh-editor footer svg { display: none }
+}
+@media (max-height: 560px) {
+  .wh-editor .wh-title span { display: none }
+  .wh-editor nav button span { display: none }
+  .wh-editor :is(nav, header) { padding-block: 3px }
+  .wh-editor .wh-status { font-size: 12px; min-height: 28px }
+  .wh-editor .wh-zoom { flex-direction: column }
+}
