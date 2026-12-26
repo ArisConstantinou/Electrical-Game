@@ -1,4 +1,7 @@
 import './style.css'
+import './home.css'
+import {openViewer} from './viewer'
+import {openBenchmark} from './benchmark'
 import * as T from 'three'
 import {World} from './world'
 import {CrewOrders} from './crew-orders'
@@ -9,7 +12,7 @@ import {checkPlan,clamp,Plan,initialPlan,finishedPlan} from './plan'
 import {Input,el} from './input'
 import type {Edits} from './fracture'
 
-type Mode='transition'|'home'|'play'|'pause'|'inventory'|'help'|'editor'|'complete'|'assign'
+type Mode='transition'|'home'|'play'|'pause'|'inventory'|'help'|'editor'|'complete'|'assign'|'viewer'|'benchmark'|'settings'
 const slot='wire.hillside.shift.2'+(import.meta.env.DEV&&location.search.includes('inspect=1')?'.inspection':'')
 type Save={v:1,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],portions:number,removed:number,tool:string,pose:number[]}
 const fmt=(h:number)=>[Math.floor(h),Math.round((h%1)*60)].map(n=>String(n).padStart(2,'0')).join(':')
@@ -19,6 +22,13 @@ function failure(error:unknown){el('load').hidden=false;set('loadText','Could no
 
 async function main(){
   await new Promise<void>(r=>requestAnimationFrame(()=>r()))
+  const beforeProgress=T.DefaultLoadingManager.onProgress
+  T.DefaultLoadingManager.onProgress=(url,loaded,total)=>{
+    beforeProgress?.(url,loaded,total)
+    const progress=Math.floor(loaded*100/total)+'%'
+    set('loadRatio',progress)
+    el('begin').style.setProperty('--progress',progress)
+  }
   const world=new World(el('view') as HTMLCanvasElement)
   const sound=new SiteSound()
   let observe=false
@@ -97,11 +107,18 @@ async function main(){
       el('load').hidden=true
     }catch(error){failure(error)}
   }
+  let frameId=0,disposeExtra:(()=>void)|undefined
   function change(m:Mode){
+    disposeExtra?.();disposeExtra=undefined
     mode=m
+    if(m==='play'&&!manual&&!frameId)frameId=requestAnimationFrame(loop)
+    if(m!=='play'&&frameId){cancelAnimationFrame(frameId);frameId=0}
+    el('viewer').hidden=m!=='viewer'
+    el('benchmark').hidden=m!=='benchmark'
     el('hud').hidden=m!=='play'
-    el('panel').hidden=!['inventory','pause','complete','help','assign'].includes(m)
-    el('home').hidden=m!=='home'
+    el('panel').hidden=!['inventory','pause','complete','help','assign','settings'].includes(m)
+    el('home').hidden=m!=='home'&&m!=='settings'
+    el('home').inert=m==='settings'
     el('editor').hidden=m!=='editor'
     if(m!=='play'){
       input.unlock();input.clear();work.cancel();work.boxes.show(null);sound.stop()
@@ -114,33 +131,74 @@ async function main(){
     el('message').hidden=true
     if(entering)input.enterPlay(gesture)
   }
+  const crewButtons=Array.from(el('crewSelect').querySelectorAll<HTMLButtonElement>('[data-crew]'))
+  function refreshCrew(){
+    for(const button of crewButtons)button.setAttribute('aria-pressed',String(Number(button.dataset.crew)===world.crewSize))
+    set('crewTotal',world.crewSize===1?'1 apprentice':world.crewSize+' apprentices')
+  }
+  const projectsKey=slot+'.projects'
+  const placeholder=el('projects').firstElementChild!
+  function projects(){
+    const layouts=new Map<string,Plan>()
+    try{
+      const data:Plan[]=JSON.parse(localStorage.getItem(projectsKey)??'[]')
+      if(Array.isArray(data))for(const plan of data)if(!checkPlan(plan)&&!plan.finished)layouts.set(plan.name.trim(),plan)
+    }catch{}
+    return layouts
+  }
+  function storeProject(plan:Plan){
+    if(plan.finished||checkPlan(plan))return false
+    const layouts=projects()
+    layouts.set(plan.name.trim(),plan)
+    try{
+      localStorage.setItem(projectsKey,JSON.stringify([...layouts.values()]))
+      return true
+    }catch{return false}
+  }
+  function refreshProjects(){
+    const list=el('projects')
+    list.replaceChildren()
+    const saved=saves.get(!!world.plan.finished)
+    function add(label:string,open:(e:MouseEvent)=>void){
+      const button=document.createElement('button')
+      button.textContent=label;button.onclick=open;list.append(button)
+    }
+    if(saved)add(saved.plan.name+' · Saved shift',e=>load(saved.plan,structuredClone(saved),true,e))
+    for(const plan of projects().values())add(plan.name+' · Edit',()=>edit(plan))
+    set('projectCount',list.childElementCount+' saved')
+    if(!list.childElementCount)list.append(placeholder)
+  }
   function home(){
     change('home')
     el('resume').hidden=!saves.has(!!world.plan.finished)
-    el('design').hidden=!!world.plan.finished
+    set('taskTitle',world.plan.finished?'Inspect the finished utility room.':'Install the wall boxes and conduit.')
+    refreshCrew()
+    refreshProjects()
     set('switchRoom',roomLabel())
-    const brief=world.plan.finished?'Explore the exposed conduit and switchgear. Pick up your tools to work on the left wall.':'Chisel the brickwork and fit boxes and conduit inside the wall.'
+    const brief=world.plan.finished?'Explore the exposed conduit and switchgear. Pick up your tools to work on the left wall.':'Chisel your route, seat and level the boxes in mortar, then fit PVC inside the chase.'
     set('brief',brief+(input.desktopMouse&&input.autoLock?' Press M to free the mouse.':''))
     set('jobName',world.plan.name)
-    set('begin',world.plan.finished?'Continue visit ↗':entered?'Continue work ↗':'Start work ↗')
-    document.querySelectorAll('.clock').forEach(e=>e.textContent=fmt(world.plan.sun))
+    set('launchLabel',world.plan.finished?'Continue visit':entered?'Continue':'Start')
+    work.guides.visible=false
     world.home(world.time)
   }
-  function edit(){
+  function edit(plan=world.plan,importFile=false){
     const from=mode
     change('editor')
     const close=()=>{disposeEditor?.();disposeEditor=undefined}
     let applyGesture:MouseEvent|undefined
-    disposeEditor=openEditor(el('editor'),world.plan,plan=>{close();load(plan,undefined,true,applyGesture)},()=>{close();from==='home'?home():pause()})
+    disposeEditor=openEditor(el('editor'),plan,plan=>{close();load(plan,undefined,true,applyGesture)},()=>{close();from==='home'?home():pause()},storeProject)
+    if(importFile)el('editor').querySelector<HTMLButtonElement>('[data-action="load"]')?.click()
     el('editor').querySelector<HTMLButtonElement>('[data-action="apply"]')?.addEventListener('click',e=>{applyGesture=e})
   }
   function panel(title:string,html:string){
     el('sheet').innerHTML='<div class="over">WIRE THE HOUSE &nbsp; / &nbsp; FIRST FIX</div><h2>'+title+'</h2>'+html
     el('sheet').scrollTop=0
   }
-  function pause(){
-    change('pause')
-    panel('Take a break',`<div class="rows">
+  function pause(){setup(false)}
+  function setup(fromHome:boolean){
+    change(fromHome?'settings':'pause')
+    panel(fromHome?'Settings':'Take a break',`<div class="rows">
     <label>Sun <output id="hour">${fmt(world.plan.sun)}</output><input type="range" min="6" max="18" step=".25" value="${world.plan.sun}" id="sun"></label>
     <label>Look sensitivity<input type="range" min=".25" max="2.5" step=".05" value="${input.sensitivity}" id="sensitivity"></label>
     <label ${input.desktopMouse?'':'hidden'}>Keep mouse in game<input id="lockMouse" type="checkbox" ${input.autoLock?'checked':''}></label>
@@ -148,29 +206,30 @@ async function main(){
     <label>Ultra graphics<input id="ultra" type="checkbox" ${world.ultra?'checked':''}></label>
     <label>Work guides<input id="guide" type="checkbox" ${work.guided?'checked':''}></label>
     <label>Sound<input id="volume" type="checkbox" ${sound.enabled?'checked':''}></label>
-    </div><div class="toolgrid">
+    </div>`+(fromHome?'<div class="actions"><button id="back" class="primary">Back</button></div>':`<div class="toolgrid">
     <button id="team">Crew assignments</button><button id="visit">${roomLabel()}</button>
     <button id="inspectRoom">${observe?'Pick up tools':'Look around'}</button>
     <button id="save">Save shift</button><button id="plan">Site editor</button><button id="keys">Controls</button>
     <button id="restart">Restart shift</button><button id="mainMenu">Main menu</button><button id="full">Fullscreen</button>
-    </div><div class="actions"><button id="back" class="primary">Resume ↗</button><button id="tools">Tools</button></div>`)
-    el('plan').hidden=!!world.plan.finished
-    when('team',assignments);when('visit',switchRoom)
+    </div><div class="actions"><button id="back" class="primary">Resume ↗</button><button id="tools">Tools</button></div>`))
     el('sun').oninput=e=>{const h=+(e.target as HTMLInputElement).value;world.plan.sun=h;set('hour',fmt(h));world.site.setSun(h)}
     el('sensitivity').oninput=e=>input.sensitivity=+(e.target as HTMLInputElement).value
     el('crewCount').oninput=e=>{orders.resize(+(e.target as HTMLInputElement).value);set('crewSize',String(world.crewSize))}
     el('ultra').onchange=()=>{world.ultra=!world.ultra;world.resize()}
-    when('inspectRoom',e=>{observe=!observe;play(e)})
     el('guide').onchange=()=>work.toggleGuide()
     el('volume').onchange=toggleSound
-    when('save',()=>set('save',work.settling?'Resume to finish casting':save()?'Shift saved ✓':'Save unavailable'))
-    when('back',play);when('tools',inventory);when('keys',help);when('plan',edit)
-    when('restart',e=>{if(el('restart').textContent!=='Confirm restart'){set('restart','Confirm restart');return}load(world.plan,undefined,true,e)})
-    when('mainMenu',home);when('full',fullscreen)
     el('lockMouse').onchange=e=>{
       input.autoLock=(e.target as HTMLInputElement).checked
       try{localStorage.setItem(mouseKey,input.autoLock?'on':'off')}catch{}
     }
+    if(fromHome){when('back',home);return}
+    el('plan').hidden=!!world.plan.finished
+    when('team',assignments);when('visit',switchRoom)
+    when('inspectRoom',e=>{observe=!observe;play(e)})
+    when('save',()=>set('save',work.settling?'Resume to finish casting':save()?'Shift saved ✓':'Save unavailable'))
+    when('back',play);when('tools',inventory);when('keys',help);when('plan',()=>edit())
+    when('restart',e=>{if(el('restart').textContent!=='Confirm restart'){set('restart','Confirm restart');return}load(world.plan,undefined,true,e)})
+    when('mainMenu',home);when('full',fullscreen)
   }
   function fullscreen(){
     if(document.fullscreenElement)void document.exitFullscreen()
@@ -238,7 +297,7 @@ async function main(){
     <div class="actions"><button id="back" class="primary">Free work</button><button id="plan">Site editor</button></div>`)
     when('back',play)
     if(world.plan.finished){set('plan','Back to site');when('plan',switchRoom)}
-    else when('plan',edit)
+    else when('plan',()=>edit())
   }
   function equip(id:string){
     const i=tools.findIndex(t=>t[0]===id);if(i<0)return
@@ -317,40 +376,36 @@ async function main(){
     if(messageTime>0&&(messageTime-=dt)<=0)el('message').hidden=true
   }
   function step(dt:number){
-    if(mode==='transition')return
-    if(mode==='play'){
-      world.look(input.axis('ArrowRight','ArrowLeft')*dt*1.35,input.axis('ArrowDown','ArrowUp')*dt*1.0)
-      const f=input.axis('KeyW','KeyS')+input.padY,r=input.axis('KeyD','KeyA')+input.padX
-      const grounded=p.grounded
-      const count=Math.ceil(dt*120)
-      for(let i=0;i<count;i++)p.step(dt/count,f,r,input.keys.has('ShiftLeft'),input.low,i===0&&input.jump,world.plan,world.site.solids,(x,z)=>world.site.ground(x,z),input.held?.3:1)
-      if(!grounded&&p.grounded)sound.effect('land')
-      world.view()
-      const inspect=observe&&!work.casting
-      const a=inspect?null:world.aim()
-      if(!inspect)work.sense(a,dt,input.held)
-      else{work.contact=null;work.reach='';world.barrier=null}
-      work.update(dt,!observe&&input.held,!observe&&input.pressed,!observe&&input.released)
-      if(observe){work.boxes.show(null);work.guides.visible=false;world.rig.group.visible=false}
-      const moving=clamp(Math.hypot(p.vx,p.vz)/2.58,0,1)
-      if(!inspect)world.rig.update(dt,{seat:work.pvc.seat,sand:world.station.loaded,wallDistance:a?.distance,tool:work.tool,contactPose:work.hammer,moving,crouch:p.crouch,use:work.tool==='hammer'?input.held:work.working,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:work.active.angle,flick:work.flick,windup:work.windup,loaded:work.loaded,placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
-      work.afterPose()
-      orders.update(dt)
-      let spray:T.Vector3|null=null
-      if(!observe&&work.tool==='hose'&&input.held&&work.cooldown<=0){
-        const ray=world.ray.ray
-        const floor=ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3())
-        const waterDistance=Math.min(4.2,a?.distance??Infinity,world.ray.far)
-        spray=floor&&floor.distanceTo(ray.origin)<waterDistance?floor:ray.at(waterDistance,new T.Vector3())
-      }
-      world.water.update(dt,world.rig.tipWorld(new T.Vector3()),spray)
-      world.station.update(dt)
-      sound.update(dt,moving,p.grounded,work.working?work.tool:world.station.running?'mixer':orders.hammering?'crewHammer':'')
-      input.consume();hud(dt)
-      if(work.done&&!ended)finish()
-    }else if(mode==='home'){world.home(world.time);work.guides.visible=false}
-    else if(mode==='editor')return
-    else{world.site.update(dt,world.time);world.renderer.render(world.scene,world.camera);return}
+    if(mode!=='play')return
+    world.look(input.axis('ArrowRight','ArrowLeft')*dt*1.35,input.axis('ArrowDown','ArrowUp')*dt*1.0)
+    const f=input.axis('KeyW','KeyS')+input.padY,r=input.axis('KeyD','KeyA')+input.padX
+    const grounded=p.grounded
+    const count=Math.ceil(dt*120)
+    for(let i=0;i<count;i++)p.step(dt/count,f,r,input.keys.has('ShiftLeft'),input.low,i===0&&input.jump,world.plan,world.site.solids,(x,z)=>world.site.ground(x,z),input.held?.3:1)
+    if(!grounded&&p.grounded)sound.effect('land')
+    world.view()
+    const inspect=observe&&!work.casting
+    const a=inspect?null:world.aim()
+    if(!inspect)work.sense(a,dt,input.held)
+    else{work.contact=null;work.reach='';world.barrier=null}
+    work.update(dt,!observe&&input.held,!observe&&input.pressed,!observe&&input.released)
+    if(observe){work.boxes.show(null);work.guides.visible=false;world.rig.group.visible=false}
+    const moving=clamp(Math.hypot(p.vx,p.vz)/2.58,0,1)
+    if(!inspect)world.rig.update(dt,{seat:work.pvc.seat,sand:world.station.loaded,wallDistance:a?.distance,tool:work.tool,contactPose:work.hammer,moving,crouch:p.crouch,use:work.tool==='hammer'?input.held:work.working,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:work.active.angle,flick:work.flick,windup:work.windup,loaded:work.loaded,placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
+    work.afterPose()
+    orders.update(dt)
+    let spray:T.Vector3|null=null
+    if(!observe&&work.tool==='hose'&&input.held&&work.cooldown<=0){
+      const ray=world.ray.ray
+      const floor=ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3())
+      const waterDistance=Math.min(4.2,a?.distance??Infinity,world.ray.far)
+      spray=floor&&floor.distanceTo(ray.origin)<waterDistance?floor:ray.at(waterDistance,new T.Vector3())
+    }
+    world.water.update(dt,world.rig.tipWorld(new T.Vector3()),spray)
+    world.station.update(dt)
+    sound.update(dt,moving,p.grounded,work.working?work.tool:world.station.running?'mixer':orders.hammering?'crewHammer':'')
+    input.consume();hud(dt)
+    if(work.done&&!ended)finish()
     world.render(dt)
   }
   when('crewOrders',assignments)
@@ -360,19 +415,27 @@ async function main(){
     const saved=saves.get(!!world.plan.finished)
     if(saved)load(saved.plan,structuredClone(saved),true,e)
   })
-  when('help',help);when('design',edit)
+  when('help',help);when('design',()=>edit(world.plan.finished?initialPlan:world.plan))
+  when('settings',()=>setup(true))
+  when('performance',()=>{change('benchmark');disposeExtra=openBenchmark(el('benchmark'),world,home)})
+  when('models',()=>{change('viewer');disposeExtra=openViewer(el('viewer'),world.renderer,world.scene.environment,home)})
+  when('newSite',()=>edit({...initialPlan,name:'New site',walls:initialPlan.walls.slice(0,1),outlets:initialPlan.outlets.slice(0,1)}))
+  when('loadLevel',()=>edit(initialPlan,true))
+  for(const button of crewButtons)button.onclick=()=>{orders.resize(Number(button.dataset.crew));refreshCrew()}
   el('order').style.pointerEvents='auto'
   el('order').onclick=()=>{if(work.freePipe||work.freeBox)return;work.focus();if(!work.done)equip(steps[work.stage][0])}
   document.querySelector<HTMLButtonElement>('.audio')!.onclick=toggleSound
   window.addEventListener('keydown',e=>{
     if(e.repeat||e.defaultPrevented)return
-    if(mode==='assign'&&(e.code==='Escape'||e.code==='KeyJ'))play(e)
+    if((mode==='settings'||mode==='benchmark')&&e.code==='Escape')home()
+    else if(mode==='assign'&&(e.code==='Escape'||e.code==='KeyJ'))play(e)
     else if(mode==='inventory'&&(e.code==='KeyQ'||e.code==='Escape'))play(e)
     else if(mode==='pause'&&(e.code==='KeyP'||e.code==='Escape'))play(e)
     else if(mode==='help'&&e.code==='Escape')el('return').click()
   })
   const frames:number[]=[]
   await world.ready
+  T.DefaultLoadingManager.onProgress=beforeProgress
   // Upload the two distinct hammer meshes and compile the debris and
   // glove materials under the loading screen, before the first strike.
   world.view()
@@ -384,15 +447,18 @@ async function main(){
   try{world.renderer.render(world.scene,world.camera)}
   finally{if(prop){prop.removeFromParent();prop.position.z=0}}
   home();equip('hammer');world.render(0)
+  el('begin').removeAttribute('disabled')
   el('load').hidden=true
   const state=()=>({mode,observe,mouseLocked:input.locked,apprentices:orders.status(),owners:orders.owners,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,freeBoxes:work.boxes.save(),boxGang:work.boxGang,freePVC:work.pvc.pipes.map(p=>({links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:{servings:world.station.servings,running:world.station.running,loaded:world.station.loaded},wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,antialias:world.renderer.getContext().getContextAttributes()?.antialias,draws:world.renderer.info.render.calls,triangles:world.renderer.info.render.triangles,textures:world.renderer.info.memory.textures,frames:frames.slice(-60)}})
   Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
   if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,input,step,load,sound,state}})
   function loop(now:number){
+    frameId=0
+    if(mode!=='play')return
     const dt=(now-last)/1000;last=now
-    if(dt>0&&mode==='play'){frames.push(dt*1000);if(frames.length>120)frames.shift()}
-    step(clamp(dt,.001,.1));requestAnimationFrame(loop)
+    if(dt>0){frames.push(dt*1000);if(frames.length>120)frames.shift()}
+    step(clamp(dt,.001,.1))
+    if(mode==='play'&&!frameId)frameId=requestAnimationFrame(loop)
   }
-  if(!(import.meta.env.DEV&&location.search.includes('inspect=1')&&location.search.includes('manual=1')))requestAnimationFrame(loop)
 }
 main().catch(failure)

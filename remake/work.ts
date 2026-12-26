@@ -8,7 +8,7 @@ import {HammerContact} from './contact'
 import {Fixings} from './fixings'
 import {FreePVC} from './free-pvc'
 import {FreeBoxes} from './free-boxes'
-import { pipeZ, route, survey, distanceToRun, supportSpans } from './route'
+import { pipeZ, route, surveyGrid, readSurvey, distanceToRun, supportSpans } from './route'
 export const tools=[
   ['spring','Spring','Bend and seat PVC'],['cutter','Cutter','Cut conduit to length'],['spray','Spray','Mark a surface'],
   ['hammer','Hammer','Break masonry anywhere in reach'],['box','Box','Fit 1G or 2G in your own recess'],['level','Level','Correct the angle'],
@@ -97,7 +97,8 @@ export class Work{
     release()
   }
   private washDelay=0
-  paths:T.Vector3[][]=[];runs:ReturnType<typeof survey>[]=[]
+  paths:T.Vector3[][]=[];runs:ReturnType<typeof readSurvey>[]=[]
+  private grids:{coarse:ReturnType<typeof surveyGrid>,fine?:ReturnType<typeof surveyGrid>}[]=[]
   private tape:T.Vector3|null=null; private ruler=new T.Group()
   private measured='';private lastMark:T.Vector3|null=null
   selected=0;removed=0;guided=false;blade=.05;roll=0;tilt=0;pointed=false
@@ -121,12 +122,13 @@ export class Work{
   reset(jobs?:Job[],strokes:Stroke[]=[],removed=0,films?:(number[]|null)[]){
     this.contact=null;this.aimed=-1;this.ordered=this.customSize=false;this.boxes.restore();this.pvc.restore()
     this.toss=null;this.flick=-1;this.throws.clear();this.crewPours.clear();this.beds.clear();this.supports.clear();this.pouring=-1
-    this.cancel();this.selected=0;this.removed=removed
+    this.cancel();this.repeat=0;this.selected=0;this.removed=removed
     this.jobs=jobs?structuredClone(jobs):this.outlets.map(emptyJob)
     this.art=[];this.paint=[]
     for(const g of [this.guides,this.marks,this.ruler])while(g.children.length)disposeGroup(g.children[0])
     this.tape=null;this.measured='';this.lastMark=null;this.opening=[]
     this.paths=this.outlets.map(o=>route(o,this.wall(o).spec));this.runs=[]
+    this.grids=this.paths.map(path=>({coarse:surveyGrid(path)}))
     this.outlets.forEach((_,i)=>{
       this.inspect(i)
       const j=this.jobs[i]
@@ -145,8 +147,10 @@ export class Work{
     const o=this.outlets[i],w=this.wall(o)
     const read=(x:number,y:number)=>w.body.surveyDepth?.(x,y)??w.body.depthAt(x,y)
     this.opening[i]=sampleOpening(o,read)
-    const test=survey(this.paths[i],read)
-    this.runs[i]=test.fraction===1?survey(this.paths[i],read,true):test
+    const grids=this.grids[i]
+    const scan=(grid:ReturnType<typeof surveyGrid>)=>readSurvey(grid,read,w.body.surveyPath?.(grid.points))
+    const test=scan(grids.coarse)
+    this.runs[i]=test.fraction===1?scan(grids.fine??=surveyGrid(this.paths[i],true)):test
   }
   refresh(i:number){
     const o=this.outlets[i],w=this.wall(o)
@@ -301,7 +305,7 @@ export class Work{
     this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.24;this.fx('equip')
     if(tool!=='tape'){this.tape=null;this.measured='';while(this.ruler.children.length)disposeGroup(this.ruler.children[0])}
   }
-  cancel(){this.atStation=this.holdStopped=false;this.held=this.charge=this.repeat=0;this.working=false;this.lastMark=null}
+  cancel(){this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.lastMark=null}
   addMark(stroke:Stroke){
     const w=this.world.walls.find(w=>w.spec.id===stroke.id);if(!w)return
     const m=new T.Mesh(new T.CircleGeometry(stroke.r,14),new T.MeshStandardMaterial({color:stroke.color,roughness:.9,transparent:true,opacity:.83,polygonOffset:true,polygonOffsetFactor:-2}))
@@ -505,8 +509,9 @@ export class Work{
       if(t==='hammer'&&this.hammer.blocked){this.working=false;return}
       if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058){this.working=false;this.report('Remove the box first');return}
       if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069){this.working=false;this.report('PVC in this channel');return}
-      this.repeat=t==='hammer'?.115:.065
+      this.repeat=t==='hammer'?.18:.065
       if(this.cut(hit)){this.pulse=1;this.fx('crumble')}
+      else if(t==='hammer')this.pulse=.34
       return
     }
     if(t==='spray'){

@@ -327,6 +327,7 @@ export class Bond {
       }
     }
     const strength = Math.min(5, energy) * .0155 / this.dz
+    const faceLoad=energy*(r<=.015?.51:.395),faceZ=reverse?this.nz-1:0
     let lost = 0
     for (let j = bottom; j <= top; j++) for (let i = left; i <= right; i++) {
       const old = this.solid(i, j)
@@ -342,7 +343,24 @@ export class Bond {
         .18 * (grain(i, j, this.seed) - .5)
       const q = i === cx && j === cy ? 0 : Math.sqrt(a * a + b * b) / (r * lobe)
       if (q >= 1) continue
-      let impulse = strength * (1 - q * q) ** .68 * (this.mortar(i, j) ? .83 : 1)
+      const mortar=this.mortar(i,j), contact=1-q*q
+      let impulse:number
+      if(z===faceZ){
+        // Load the intact firing skin before a flake breaks free. Fatigue is
+        // attached to the contacted cell, including across saves and tool
+        // changes. Concentrated point tips and softer joints yield sooner.
+        const key=(j*this.nx+i)*32+z
+        const load=(mortar?energy*.61:faceLoad)*contact**.35
+        const stress=(this.fatigue.get(key)??0)+load
+        const threshold=.76+.42*grain(this.seed,key,z)
+        if(stress<threshold){
+          this.fatigue.set(key,stress)
+          continue
+        }
+        // The stored load released the face, not the next web behind it.
+        impulse=Math.max(strength*contact**.68*(mortar?.83:1),threshold)
+        this.fatigue.delete(key)
+      }else impulse=strength*contact**.68*(mortar?.83:.66)
       let current = old
       while (z >= 0 && z < this.nz && current & (1 << z)) {
         const key = (j * this.nx + i) * 32 + z

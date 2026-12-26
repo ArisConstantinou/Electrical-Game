@@ -271,7 +271,7 @@ cam(.52,.12,false)
 for(const marked of [false,true]){
   if(marked)free.toggleGuide()
   const yaw=camera.quaternion.clone(),removed=free.removed
-  for(let i=0;i<22;i++){
+  for(let i=0;i<66;i++){
     free.sense(sight(),1/60,true)
     assert.equal(free.aimed,-1,'Fixture must be away from any work order')
     free.update(1/60,true,i===0,false)
@@ -327,8 +327,12 @@ masonry.dispose()
   }
   function strike(back:boolean){
     const p=surface(.124,.249,back)
-    assert.ok(body.hit(p,.038,1)>0)
-    hot.hit(p,.038,1)
+    let lost=0
+    for(let n=0;n<4&&!lost;n++){
+      lost=body.hit(p,.038,1)
+      assert.equal(hot.hit(p,.038,1),lost)
+    }
+    assert.ok(lost>0)
     const fresh=new Bond(...args)
     fresh.restore(body.serialize())
     const [cached,reference]=[hot,fresh].map(b=>{

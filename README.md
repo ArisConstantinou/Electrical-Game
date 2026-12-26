@@ -9,10 +9,13 @@
 The default game starts on the construction site. Choose Finished house on the start or pause screen for the separate renovation scene. Save each shift from the pause menu.
 
 - Use WASD to walk and move the mouse to look. Starting or resuming play keeps the mouse in the game on supported desktops. Press M to toggle capture, Esc or Alt to release, or P to pause. Clear Keep mouse in game in the pause menu to disable automatic capture.
-- Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. Angle the wide flat blade against the brick to loosen a plate. A weakened face may need a second strike. Use the point for smaller cuts. H toggles the plan.
+- Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. Keep the bit on one spot. Fresh clay typically takes 2–3 direct hammer blows. Lean the wide flat blade against it for 3–5 blows to pry off a connected plate. The game saves partial damage. Use the point for smaller cuts. H toggles the plan.
 - Press 5 to seat a box in a recess. L connects recessed PVC between two ends of a clear chase.
 - Press J to assign planned installations to up to three apprentices. Select Me to take a job back. The game prepares apprentice impacts on background threads when available. It checks each piece of wall again at contact so simultaneous cuts stay accurate.
-- Press Q for the full tool case. Site editor is on the home screen.
+- Press Q for the full tool case. Open 3D Models from the main menu to inspect each tool. Performance Test measures a short camera pass over the current site while the shift stays paused.
+- Choose Level Editor for the current site or New Site for a single wall. Save project stores the layout under its name in this browser. Save JSON exports a file for Load Level. Saved shifts include your work and are stored separately.
+
+The menu uses the original artwork with the Hillside engine. The play loop runs only in play mode. The model viewer draws on demand and the performance test stops rendering when the test ends.
 
 Use `npm ci` and `npm run dev` for the local preview on port 5365. Run `npm run test:remake` for regression checks. The Pages workflow runs `npm run build` and publishes the Hillside entry from `remake/index.html`.
 

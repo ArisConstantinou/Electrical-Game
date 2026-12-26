@@ -45,15 +45,25 @@ export function wallRayCases(){
     }
   }
   sample()
+  const positions:number[]=[]
+  for(let i=-16;i<=16;i++)for(let j=-16;j<=16;j++)positions.push(x+i*.005,y+j*.005)
+  // Include distant weathered clay. The very first excavation changes
+  // which surface represents that area, even when its mesh stays intact.
+  for(let u=-.75;u<.76;u+=.025)for(let v=.02;v<1.18;v+=.025)positions.push(u,v)
+  const grid=new Float64Array(positions)
   function depths(){
-    for(let i=-16;i<=16;i++)for(let j=-16;j<=16;j++){
-      const u=x+i*.005,v=y+j*.005
-      assert.equal(body.surveyDepth(u,v),body.depthAt(u,v),'Stale inspection near cut')
+    const values=body.surveyPath(grid)
+    for(let i=0;i<grid.length;i+=2){
+      const u=grid[i],v=grid[i+1],expected=body.depthAt(u,v)
+      assert.equal(body.surveyDepth(u,v),expected,'Stale inspection near cut')
+      assert.equal(values[i/2],expected,'Stale PVC survey after cut or restore')
     }
   }
   depths()
   assert.ok(coat.chip(spec.id,x,y,.048))
-  assert.ok(body.hit(new T.Vector3(x,y,0),.047,1)>0)
+  let lost=0
+  for(let n=0;n<3&&!lost;n++)lost=body.hit(new T.Vector3(x,y,0),.047,1)
+  assert.ok(lost>0)
   sample()
   depths()
   for(let i=0;i<7;i++){

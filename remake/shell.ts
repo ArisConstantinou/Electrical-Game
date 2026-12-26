@@ -53,8 +53,9 @@ export function pryShell(wall:Bond,point:Vector3,radius:number,dir:Vector3,rever
       .08*Math.sin(x*.71+y*.49+phase)+.055*Math.cos(x*1.27-y*.77)
     const q=Math.hypot((along-.018*pry*scale)/length,cross/width)/rim
     if(q>=1)return
-    // The original 4 J wedge gain divided by nominal clay strength.
-    const load=4*(20+45*pry)/128*(1-q)**.3
+    // Load the rim as the facing bends. Even at peak leverage (.345 per
+    // blow), two blows on fresh clay reach only .732 with fatigue feedback.
+    const load=(.185+.16*pry)*(.5+.5*(1-q)**.3)
     plate.push({x,y,old,mask,key:index*32+face,load})
     cells+=count
     x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1)

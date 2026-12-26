@@ -89,7 +89,7 @@ const icon = (name:keyof typeof paths) => `<svg aria-hidden="true" viewBox="0 0 
 const button = (action:keyof typeof paths, label:string, text='') =>
   `<button type="button" data-action="${action}" title="${label}" aria-label="${label}">${icon(action)}${text?`<span>${text}</span>`:''}</button>`
 
-export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void, cancel:()=>void):()=>void {
+export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void, cancel:()=>void, storeProject?:(plan:Plan)=>boolean):()=>void {
   const root = document.createElement('div')
   root.className = 'wh-editor'
   root.tabIndex = -1
@@ -123,7 +123,8 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
         </section>
         <section class="wh-list"></section>
       </div>
-      <footer>${button('load','Load JSON','Load JSON')}${button('save','Save JSON','Save JSON')}
+      <footer>${storeProject?'<button data-action="store" title="Save this layout on this device by site name">Save project</button>':''}
+      ${button('load','Load JSON','Load JSON')}${button('save','Save JSON','Save JSON')}
       <input type="file" accept=".json,application/json" hidden></footer>
     </aside>`
   host.append(root)
@@ -277,6 +278,7 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
     }
     status.textContent=notice || error || hints[tool]
     status.classList.toggle('wh-error',!!(notice||error))
+    if(storeProject)find<HTMLButtonElement>('[data-action=store]').disabled=!!error
     for(const action of ['apply','save'])find<HTMLButtonElement>(`[data-action=${action}]`).disabled=!!error
     find<HTMLButtonElement>('[data-action=undo]').disabled=!history.length
     find<HTMLButtonElement>('[data-action=redo]').disabled=!future.length
@@ -449,6 +451,13 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
       case 'fit':pan={x:0,z:0};zoom=1;resize();break
       case 'plus':magnify(1.3);break
       case 'minus':magnify(1/1.3);break
+      case 'store':
+        if(!issue(p)&&storeProject){
+          const saved=storeProject(copy(p))
+          status.textContent=saved?'Project saved on this device.':'Could not save on this device. Use Save JSON.'
+          status.classList.toggle('wh-error',!saved)
+        }
+        break
       case 'save':save();break
       case 'load':fileInput.click();break
       case 'cancel':cancel();break

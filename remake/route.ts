@@ -43,29 +43,44 @@ export function distanceToRun(q:{x:number,y:number},path:Vector3[]){
   for(const p of path)d=Math.min(d,(q.x-p.x)**2+(q.y-p.y)**2)
   return Math.sqrt(d)
 }
-export function survey(path:Vector3[],depth:(x:number,y:number)=>number,fine=false){
+// A work order's coordinates stay fixed during a shift. Build the sampling
+// grid and guide edges once without rounding the original contact positions.
+export function surveyGrid(path:Vector3[],fine=false){
   if(fine){
     const dense=[path[0]]
     for(let i=1;i<path.length;i++)for(let n=1;n<=4;n++)dense.push(path[i-1].clone().lerp(path[i],n/4))
     path=dense
   }
-  let clear=0,min=Infinity,n=0
-  let next=path[0].clone(),found=false
   const edge=[[],[]] as [Vector3[],Vector3[]]
+  const bands=fine?14:4,points=new Float64Array(path.length*(2*bands+1)*2)
+  const tangent=new Vector3()
+  let n=0
   for(let i=0;i<path.length;i++){
-    const p=path[i], tangent=path[clamp(i+1,0,path.length-1)].clone().sub(path[Math.max(i-1,0)]).normalize()
+    const p=path[i]
+    tangent.subVectors(path[Math.min(i+1,path.length-1)],path[Math.max(i-1,0)]).normalize()
     const nx=tangent.y,ny=-tangent.x
     for(const side of [-1,1])edge[side===1?0:1].push(new Vector3(p.x+nx*side*halfChase,p.y+ny*side*halfChase,.019))
     if(p.y<path[0].y+.010)continue
-    const bands=fine?14:4
     for(let j=-bands;j<=bands;j++){
-      const lateral=j*halfChase/bands,x=p.x+nx*lateral,y=p.y+ny*lateral
-      const d=depth(x,y);min=Math.min(d,min);n++
-      if(d>=clearance)clear++
-      else if(!found){next.set(x,y,-d);found=true}
+      const lateral=j*halfChase/bands
+      points[n++]=p.x+nx*lateral;points[n++]=p.y+ny*lateral
     }
   }
-  return {fraction:clear/Math.max(1,n),min,next,edge}
+  return {edge,points:points.subarray(0,n),start:path[0]}
+}
+export function readSurvey(grid:ReturnType<typeof surveyGrid>,depth:(x:number,y:number)=>number,values?:Float64Array){
+  const {edge,points,start}=grid,next=start.clone()
+  let clear=0,min=Infinity,found=false
+  for(let i=0;i<points.length;i+=2){
+    const d=values?values[i/2]:depth(points[i],points[i+1])
+    min=Math.min(d,min)
+    if(d>=clearance)clear++
+    else if(!found){next.set(points[i],points[i+1],-d);found=true}
+  }
+  return {fraction:clear/Math.max(1,points.length/2),min,next,edge}
+}
+export function survey(path:Vector3[],depth:(x:number,y:number)=>number,fine=false){
+  return readSurvey(surveyGrid(path,fine),depth)
 }
 export function supportSpans(path:Vector3[],depth:(x:number,y:number)=>number,thickness:number){
   return [.24,.54,.86].map(f=>{

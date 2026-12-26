@@ -1,0 +1,143 @@
+/* One responsive image, no live scene redraws behind the desk. */
+#home {
+  --gold:#ffda28; --ink:#1d342f; --line:#9aab9e;
+  --pad:17px; --gap:14px;
+  overflow:auto; overscroll-behavior:contain; touch-action:pan-y;
+  background:linear-gradient(100deg,#090e0fb0,#18100e5c),url('/Electrical-Game/assets/ui/start-site-cinematic.webp') center/cover #302d22;
+  color:var(--ink); font:700 15px/1.26 Bahnschrift,"Arial Narrow",Arial,sans-serif;
+  padding:max(16px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+}
+#home .desk {margin:auto;min-height:100%;width:min(850px,100%);display:flex;flex-direction:column;justify-content:center}
+#home header {text-align:center;color:#fff4d8;text-shadow:0 2px 14px #150b03}
+#home .kicker {letter-spacing:.18em;color:#ffe161;font-size:13px;font-weight:900}
+#home h1 {font:900 clamp(46px,8.8vw,102px)/.87 Bahnschrift,"Arial Narrow",Arial,sans-serif;letter-spacing:-.055em;color:#fff8e9;margin:8px 0 0}
+#home h1 span {color:var(--gold)}
+#home header p {font-size:16px;margin:15px 0 clamp(18px,3vh,36px)}
+#home .start-icon-definitions {position:absolute;width:0;height:0;overflow:hidden}
+#home svg {flex:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#home .cards {display:grid;grid-template-columns:1.5fr 1fr;gap:var(--gap)}
+#home .cards>section {min-width:0;padding:var(--pad);background:#e8e1ccf2;border:1px solid #71857a;border-radius:10px;box-shadow:0 7px 0 #384e43,0 16px 32px #0006}
+#home .cards .worksite {background:linear-gradient(155deg,#f0ebd9fa,#ded4baf7);display:flex;flex-direction:column}
+#home h2,#home h3,#home .crew-choice {display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:.13em;text-transform:uppercase;gap:6px;color:#2f544b;margin:0 0 12px}
+#home h2 span,#home h3 span,#home h3 output {font-size:12px;letter-spacing:.055em;text-align:right;color:#50655b;max-width:65%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#home h3 {font-size:12px;letter-spacing:.085em;margin-bottom:8px}
+#home button {font:inherit;text-transform:uppercase;letter-spacing:.04em;color:var(--ink);background:#f8f6edeb;border:1px solid #8a9b91;border-radius:6px;display:flex;align-items:center;gap:10px;text-align:left;justify-content:flex-start}
+#home button:hover,#home button:focus-visible {background:#fff8c6;outline:2px solid #b78a00;outline-offset:1px}
+#home #begin {font-size:clamp(28px,4vw,40px);font-weight:900;letter-spacing:.09em;border:2px solid #b29223;background:var(--gold);color:#233125;box-shadow:0 5px 0 #ae8a19;justify-content:center;position:relative;min-height:72px;padding:5px;width:100%}
+#home #begin:hover {background:#ffe86c}
+#home #begin:disabled {background:#e0d594;opacity:1}
+#home #begin:disabled:after {content:"";position:absolute;bottom:0;left:0;background:#b68b12;height:4px;width:var(--progress,0%)}
+#loadProgress {position:absolute;right:13px;font-size:14px;letter-spacing:0;display:flex;align-items:center;gap:6px}
+#home #begin:enabled #loadProgress {display:none}
+#home .orderSlip {margin-top:16px;border:1px solid #91a096;border-radius:6px;background:#faf9ef;padding:12px;display:flex;flex-direction:column;flex:1}
+#home .summary {border-left:3px solid #c69f2f;background:#e8ecdf;padding:8px 10px;color:#345148;font-size:14px;line-height:1.27}
+#home .summary strong {display:block;color:var(--ink);margin-bottom:3px}
+#home ol {margin:0;padding:12px 0 0;list-style:none;display:flex;align-items:center;justify-content:space-between;flex:1}
+#home li {display:flex;align-items:center;flex-direction:column;text-align:center;gap:3px;color:#2f544b;font-size:12px;text-transform:uppercase;max-width:20%}
+#home .crew-choice {justify-content:flex-start;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;letter-spacing:.055em;gap:9px}
+#crewSelect {display:flex;gap:5px}
+#home #crewSelect button {position:relative;justify-content:center;padding:0;width:40px;min-height:40px;font-size:12px;gap:0}
+#home #crewSelect button:first-child {font-size:16px}
+#home #crewSelect button[aria-pressed=true] {background:var(--gold);border-color:#d7ad2a}
+#home #crewSelect svg {fill:currentColor;width:18px}
+#home .plans {display:flex;flex-direction:column}
+#home .options {display:grid;grid-template-columns:1fr 1.1fr;gap:9px}
+#home .options button {padding:8px 10px;line-height:1.12;min-height:51px;font-size:14px}
+#home .plans h3 {margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}
+#home #projects {overflow:auto;touch-action:pan-y;flex:1;min-height:98px;max-height:180px;background:#e8ecdfda;border-radius:6px}
+#home .no-projects {display:grid;place-items:center;gap:5px;margin:12px auto;width:85%;color:#526a61;font-size:14px;text-align:center}
+#home .no-projects strong {text-transform:uppercase;letter-spacing:.055em;font-size:12px;color:#2f544b}
+#home .no-projects svg {color:#977819}
+#home #projects button {width:100%;border:0;border-bottom:1px solid #bac2b4;border-radius:0;text-transform:none;font-size:14px;padding:9px 11px;overflow-wrap:anywhere}
+#home .utilities {grid-column:1/-1}
+#home .utilities .options {grid-template-columns:1fr 1fr}
+#home .utilities button {padding:10px 18px;font-size:16px}
+#home footer {margin-top:12px;display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:0 13px}
+#home footer button {padding:6px;color:#fff6d8;font-size:13px;letter-spacing:.075em;border:0;background:transparent;text-shadow:0 2px 5px #000,0 0 10px #000}
+#home footer button:hover,#home footer button:focus-visible {color:var(--gold);background:#1d342fd9}
+#viewer,#benchmark {position:fixed;inset:0;pointer-events:none}
+@media (orientation:portrait) and (max-width:1100px){
+  #home {background-image:linear-gradient(#0b17159c,#17130d6b),url('/Electrical-Game/assets/ui/start-site-cinematic-portrait.webp')}
+}
+@media(max-height:780px),(max-width:865px){
+  #home {--pad:13px;--gap:13px}
+  #home h1 {font-size:min(9vw,13.3vh,100px)}
+  #home header p {margin:9px 0 15px}
+  #home #begin {min-height:62px;font-size:32px}
+  #home .orderSlip {margin-top:14px;padding:10px}
+  #home .crew-choice {margin-top:10px;padding-top:8px}
+  #home h2 {margin-bottom:9px}
+  #home .options button {min-height:46px}
+  #home .plans h3 {padding-top:10px;margin-top:11px}
+  #home .utilities {padding-block:11px}
+  #home footer {margin-top:9px}
+}
+@media(max-width:865px){
+  #home .cards {grid-template-columns:1.3fr 1fr}
+  #home .options button {padding:7px;gap:6px;font-size:13px}
+  #home .crew-choice {gap:6px;flex-wrap:wrap}
+  #home #crewTotal {display:none}
+}
+@media(max-width:720px){
+  #home {--pad:12px;padding-inline:12px;--gap:14px}
+  #home .desk {max-width:515px}
+  #home .cards {display:flex;flex-direction:column}
+  #home h1 {font-size:11.5vw}
+  #home header p {font-size:14px}
+  #home .kicker {font-size:12px;letter-spacing:.1em}
+  #home .summary {font-size:14px}
+  #home #begin {font-size:27px}
+  #home #loadProgress svg {display:none}
+  #home .orderSlip {padding:8px}
+  #home li {font-size:12px}
+  #home ol {padding-top:10px}
+  #home #crewSelect button {width:43px;min-height:44px}
+  #home .crew-choice {justify-content:space-between}
+  #home .utilities button {font-size:14px;padding-inline:10px}
+  #home footer {gap:0 4px}
+  #home footer button {font-size:12px}
+  #home h2 span {max-width:55%}
+}
+@media(max-width:366px){
+  #home .options button {font-size:12px;letter-spacing:0}
+  #home #crewSelect button {width:37px}
+  #home .crew-choice strong {letter-spacing:0}
+  #home h3 span {display:none}
+  #home #begin {font-size:23px}
+}
+@media(max-height:560px) and (min-width:721px){
+  #home {--pad:10px;--gap:12px;padding-top:9px}
+  #home .kicker,#home header p {display:none}
+  #home h1 {margin:0 0 10px;font-size:clamp(32px,9vh,48px)}
+  #home .cards {grid-template-columns:1.3fr 1fr}
+  #home .orderSlip {margin-top:11px;padding:6px}
+  #home #begin {min-height:47px;font-size:25px}
+  #home ol {padding-top:7px}
+  #home .crew-choice {margin-top:7px;padding-top:6px}
+  #home .utilities {display:flex;align-items:center;gap:15px}
+  #home .utilities h2 {margin:0}
+  #home .utilities .options {flex:1}
+  #home h2 {margin-bottom:6px}
+}
+
+@media (min-width:721px) and (max-height:470px) {
+  #home {--pad:8px;--gap:10px;padding-block:6px}
+  #home h1 {font-size:32px;margin-bottom:7px}
+  #home .orderSlip {margin-top:9px}
+  #home .summary {display:none}
+  #home #projects {min-height:60px;max-height:74px}
+  #home .no-projects {margin:6px auto;gap:3px}
+  #home .no-projects svg {display:none}
+  #home .plans h3 {margin-top:7px;padding-top:6px;margin-bottom:5px}
+  #home .utilities {padding-block:6px}
+  #home .options button {min-height:44px;padding-block:6px}
+  #home footer {margin-top:5px}
+}
+@media (max-width:720px) and (max-height:970px) {
+  #home .no-projects {margin:8px auto}
+  #home .no-projects svg {display:none}
+  #home #projects {min-height:62px;max-height:120px}
+  #home .summary strong {display:none}
+  #home header p {margin-block:8px 12px}
+  #home .utilities {padding-block:9px}
+}

@@ -3,19 +3,70 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#131b1c"><title>Wire the House · Hillside</title><link rel="icon" href="data:,">
 </head><body><main id="app">
-<div id="load"><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span></div>
+<div id="load" hidden><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span></div>
 <canvas id="view" tabindex="0" aria-label="First person construction site"></canvas>
-<section id="home" hidden>
-  <div class="mast"><div class="brand"><i></i> WIRE THE HOUSE</div><span class="over">CYPRUS &nbsp; / &nbsp; FIRST FIX</span></div>
-  <div class="intro">
-    <div class="eyebrow"><em></em><span id="jobName">HILLSIDE VILLA</span></div>
-    <h1>Wire the<br>house<span>.</span></h1>
-    <p id="brief">Chisel the brickwork, open the chases and set the boxes and conduit into the wall.</p>
-    <div class="actions"><button id="begin" class="primary">Start work <b>↗</b></button><button id="design">Site editor <b>⌖</b></button></div>
-    <div class="sub"><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button><button class="audio">Sound on</button></div>
+<section id="home" inert aria-label="Main menu">
+  <div class="desk">
+    <header>
+      <div class="kicker">CYPRUS · RESIDENTIAL FIRST FIX</div>
+      <h1>WIRE <span>THE HOUSE</span></h1>
+      <p>Real Cyprus first fix · chase, fit boxes, level and route PVC.</p>
+    </header>
+    <svg class="start-icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="start-icon-drill" viewBox="0 0 32 32"><path d="M3 8h16c3 0 5 2 5 5s-2 5-5 5H3zM24 12h5m-5 3h5M10 18v9h7v-9M9 27h9v2H9zM8 11h8"/></symbol>
+      <symbol id="start-icon-mark" viewBox="0 0 32 32"><path d="M5 25 22 8l3 3L8 28l-5 1zM20 6l3-3 6 6-3 3M4 4h9M4 8h6"/></symbol>
+      <symbol id="start-icon-hammer" viewBox="0 0 32 32"><path d="M5 8h17l5 5-5 5H5zM16 18v11"/></symbol>
+      <symbol id="start-icon-box" viewBox="0 0 32 32"><path d="M5 6h22v21H5zM8 10h3m10 0h3"/><circle cx="16" cy="17" r="6"/></symbol>
+      <symbol id="start-icon-trowel" viewBox="0 0 32 32"><path d="M3 28 9 10l14 10zM16 14l5-6 7-3"/></symbol>
+      <symbol id="start-icon-pvc" viewBox="0 0 32 32"><path d="M3 26V9a6 6 0 0 1 6-6h14M8 26V9a1 1 0 0 1 1-1h14M23 3v5m3-5v5M3 26h5"/></symbol>
+      <symbol id="start-icon-plan" viewBox="0 0 32 32"><path d="M8 4h16v24H8zM12 4v24M15 9h6v6h-6zM15 20h7m-7 4h5M5 8v17m0-17 3 2m-3 15 3-2"/></symbol>
+      <symbol id="start-icon-brick" viewBox="0 0 32 32"><path d="M3 11h20v16H3zM3 19h20M13 11v8M8 19v8m10-8v8M23 5l5 5m-3-7 4 4M24 10l-4 4"/></symbol>
+      <symbol id="start-icon-rule" viewBox="0 0 32 32"><path d="M4 25 22 7l5 5L9 30zM11 22l3 3m1-7 3 3m1-7 3 3M6 4l5 5m-5-5-2 7 7-2"/></symbol>
+      <symbol id="start-icon-backbox" viewBox="0 0 32 32"><path d="M5 5h22v22H5zM9 9h14v14H9zM5 12H2m3 8H2m25-8h3m-3 8h3"/><circle cx="16" cy="16" r="3"/><path d="M12 5V2m8 3V2m-8 25v3m8-3v3"/></symbol>
+      <symbol id="start-icon-wrench" viewBox="0 0 32 32"><path d="M27 4a8 8 0 0 0-9 10L5 27l-2-2 13-13A8 8 0 0 0 27 4l-5 5-4-1-1-4z"/><circle cx="7" cy="24" r="1"/></symbol>
+      <symbol id="start-icon-worker" viewBox="0 0 32 32"><path d="M7 15a9 9 0 0 1 18 0M5 15h22v3H5zM12 8V5h8v3"/><circle cx="16" cy="21" r="4"/><path d="M7 31c0-4 4-6 9-6s9 2 9 6"/></symbol>
+    </svg>
+    <div class="cards">
+      <section class="worksite">
+        <h2>01 / Work site <span id="jobName">Hillside villa</span></h2>
+        <button id="begin" class="launch" disabled><span id="launchLabel">Loading</span><output id="loadProgress" aria-label="Site preparation"><svg aria-hidden="true"><use href="#start-icon-drill"/></svg><span id="loadRatio"></span></output></button>
+        <div class="orderSlip">
+          <h3>First fix / Work order <span>1G · 2G · 20 mm PVC</span></h3>
+          <div class="summary"><strong id="taskTitle">Install the wall boxes and conduit.</strong><span id="brief">Mark and chase blockwork, seat the boxes, apply mortar, level, then route PVC.</span></div>
+          <ol><li><svg aria-hidden="true"><use href="#start-icon-mark"/></svg>Mark</li><li><svg aria-hidden="true"><use href="#start-icon-hammer"/></svg>Chase</li><li><svg aria-hidden="true"><use href="#start-icon-box"/></svg>Fit boxes</li><li><svg aria-hidden="true"><use href="#start-icon-trowel"/></svg>Mortar &amp; level</li><li><svg aria-hidden="true"><use href="#start-icon-pvc"/></svg>Route PVC</li></ol>
+        </div>
+        <div class="crew-choice" role="group" aria-labelledby="crewTitle">
+          <strong id="crewTitle">Apprentices</strong>
+          <div id="crewSelect"><button data-crew="0" aria-label="0 apprentices" aria-pressed="false">0</button><button data-crew="1" aria-label="1 apprentice" aria-pressed="true"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>1</button><button data-crew="2" aria-label="2 apprentices" aria-pressed="false"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>2</button><button data-crew="3" aria-label="3 apprentices" aria-pressed="false"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>3</button></div>
+          <output id="crewTotal" aria-live="polite">1 apprentice</output>
+        </div>
+      </section>
+      <section class="plans">
+        <h2>02 / Site plans</h2>
+        <div class="options">
+          <button id="design"><svg aria-hidden="true"><use href="#start-icon-rule"/></svg>Level editor</button>
+          <button id="performance"><svg viewBox="0 0 24 24"><path d="M3 18V6m0 12h18M6 14l4-5 4 3 6-8"/></svg>Performance test</button>
+          <button id="newSite"><svg aria-hidden="true"><use href="#start-icon-brick"/></svg>New site</button>
+          <button id="loadLevel"><svg aria-hidden="true"><use href="#start-icon-plan"/></svg>Load level</button>
+        </div>
+        <h3>Saved projects <output id="projectCount">0 saved</output></h3>
+        <div id="projects" aria-label="Saved projects">
+          <div class="no-projects"><svg aria-hidden="true"><use href="#start-icon-plan"/></svg><strong>No saved projects</strong><span>Create a site or save one in Level Editor.</span></div>
+        </div>
+      </section>
+      <section class="utilities">
+        <h2>03 / Inspect &amp; setup</h2>
+        <div class="options">
+          <button id="models"><svg aria-hidden="true"><use href="#start-icon-backbox"/></svg>3D models</button>
+          <button id="settings"><svg aria-hidden="true"><use href="#start-icon-wrench"/></svg>Settings</button>
+        </div>
+      </section>
+    </div>
+    <footer><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button><button class="audio">Sound on</button></footer>
   </div>
-  <div class="caption"><span>01</span> &nbsp; / &nbsp; RESIDENTIAL &nbsp; · &nbsp; <span class="clock">17:00</span></div>
 </section>
+<div id="viewer" hidden></div>
+<div id="benchmark" hidden></div>
 <section id="hud" hidden>
   <button id="returnSite" class="glass" hidden>Back to site</button>
   <button id="observe" class="glass" hidden>Pick up tools · I</button>

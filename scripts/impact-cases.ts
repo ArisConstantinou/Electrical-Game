@@ -8,13 +8,21 @@ import {flake} from '../remake/flake'
 
 export function impactCases(){
   const wall=new Bond(2.4,2.8,.2,892), point=new Vector3(.42,1.59,0)
+  assert.equal(wall.hit(point,.038,1),0,'A first hammer blow should load the face, not remove it')
+  assert.equal(wall.changes.size,0)
+  const saved=wall.serialize()
+  assert.ok(saved.fatigue.length>0)
+  const restored=new Bond(2.4,2.8,.2,892)
+  restored.restore(saved)
+  assert.equal(restored.hit(point,.038,1),wall.hit(point,.038,1),'Fatigue must survive saving')
+  assert.deepEqual(restored.serialize(),wall.serialize())
   wall.dirty.clear()
   const predictions:Response[]=[]
   const snapshot=structuredClone(wall.forecastArea(point))
   forecast({field:snapshot,point,radius:.038,id:1,variants:2},(r,transfer)=>{
     predictions.push(structuredClone(r,{transfer}))
   })
-  assert.equal(wall.blows,0)
+  assert.equal(wall.blows,2)
   assert.equal(predictions.length,2)
   // One other operator strikes a different brick during the wind-up.
   wall.hit(new Vector3(-.58,.65,0),.038,1)
@@ -50,8 +58,9 @@ export function impactCases(){
     const hit=new Vector3((i+b.shiftX(i,j))*b.dx-b.width*.5,(j+b.shiftY(i,j))*b.dy,
       b.offset(i,j,rear?b.nz:0)+(rear?-b.depth+.0001:-.0001))
     const chips:Loss={crushed:[],detached:[]}
-    for(let i=0;i<4&&!chips.detached.length;i++){
+    for(let i=0;i<5&&!chips.detached.length;i++){
       const n=b.hit(hit,.038,1,chips,direction)
+      if(i<2)assert.equal(n,0,'A fresh plate must resist at least two blows')
       if(n)break
     }
     const plates=fragments(b,chips,.038).filter(g=>g.detached&&!g.mortar)

@@ -334,10 +334,41 @@ export class Masonry {
     const sample=this.samples.get(key)
     if(sample)sample.revision++
   }
-  surveyDepth(x:number,y:number){
-    const key=this.cell(x,y)
+  private sampleCell(key:number){
     let cell=this.samples.get(key)
     if(!cell)this.samples.set(key,cell={revision:0,cols:new Map()})
+    return cell
+  }
+  // Recheck only cells affected by a mesh replacement. Each immutable
+  // grid keeps the same ordered depths, including at a tile's overhangs.
+  private grids=new WeakMap<Float64Array,()=>Float64Array>()
+  surveyPath(points:Float64Array){
+    let read=this.grids.get(points)
+    if(!read){
+      const groups=new Map<number,number[]>(),tiles=new Int32Array(points.length/2)
+      const values=new Float64Array(tiles.length)
+      for(let i=0;i<tiles.length;i++){
+        const x=points[2*i],y=points[2*i+1],key=this.cell(x,y)
+        let indices=groups.get(key)
+        if(!indices)groups.set(key,indices=[])
+        indices.push(i)
+        tiles[i]=this.field.tileAt(x,y)
+      }
+      const blocks=Array.from(groups,([key,indices])=>({cell:this.sampleCell(key),revision:-1,indices}))
+      read=()=>{
+        for(const block of blocks){
+          if(block.revision===block.cell.revision)continue
+          for(const i of block.indices)values[i]=this.measure(points[2*i],points[2*i+1],tiles[i])
+          block.revision=block.cell.revision
+        }
+        return values
+      }
+      this.grids.set(points,read)
+    }
+    return read()
+  }
+  surveyDepth(x:number,y:number){
+    const cell=this.sampleCell(this.cell(x,y))
     let rows=cell.cols.get(x)
     if(!rows)cell.cols.set(x,rows=new Map())
     let point=rows.get(y)
@@ -459,8 +490,16 @@ export class Masonry {
     }
     this.rebuild()
   }
+  private measuringPatches=false
   private rebuild(prepared?:Patch[]) {
     const b = this.field
+    // The first excavation switches depthAt from the lattice to detailed
+    // surfaces, including pre-existing weathering away from the contact.
+    const detailed=b.changes.size>0
+    if(detailed!==this.measuringPatches){
+      this.measuringPatches=detailed
+      for(const cell of this.samples.values())cell.revision++
+    }
     for (const tile of b.dirty) {
       let geometry = prepared && verifiedMesh(b,tile,prepared)
       if (!geometry) {
@@ -540,7 +579,7 @@ export class Masonry {
     this.bounds.makeEmpty()
     this.patched.clear()
     this.probes.clear()
-    this.patchCells.clear();this.occupied.clear();this.samples.clear()
+    this.patchCells.clear();this.occupied.clear();this.samples.clear();this.grids=new WeakMap()
     this.particles?.dispose()
     this.particles = undefined
   }
