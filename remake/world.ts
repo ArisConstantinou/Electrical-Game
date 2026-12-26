@@ -130,13 +130,17 @@ export class World{
     this.ready=Promise.all([this.rig.ready,this.crew.ready,this.site.ready,this.interior.ready,...this.coat.kit.pending,...(this.room?.pending??[]),...this.walls.map(w=>w.body.ready)])
   }
   resize(){
-    const w=innerWidth,h=innerHeight
+    const canvas=this.renderer.domElement
+    const w=canvas.clientWidth||innerWidth,h=canvas.clientHeight||innerHeight
     // Supersample the geometry separately from the native-resolution HUD.
     // The pixel budget also covers high-DPI screens with multisampled depth.
     const dpr=window.devicePixelRatio||1
     const max=this.renderer.capabilities.maxTextureSize
     const scale=this.ultra?Math.max(2,dpr):Math.min(1.25,dpr)
-    this.renderer.setPixelRatio(Math.min(scale,max/w,max/h,Math.sqrt((this.ultra?10368000:4147200)/(w*h))))
+    const ratio=Math.min(scale,max/w,max/h,Math.sqrt((this.ultra?10368000:4147200)/(w*h)))
+    // setPixelRatio also resizes the buffer. Avoid a second allocation
+    // when a panel has changed just the width of the camera viewport.
+    if(this.renderer.getPixelRatio()!==ratio)this.renderer.setPixelRatio(ratio)
     this.site?.quality(this.ultra,max)
     this.renderer.setSize(w,h,false)
     this.camera.aspect=w/h

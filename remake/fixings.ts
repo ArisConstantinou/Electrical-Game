@@ -97,6 +97,14 @@ export class Fixings {
     return 'Pilot drilled. Plug fitted.'
   }
 
+  near(wall:Wall,x:number,y:number,back:boolean,radius:number){
+    for(const item of this.items){
+      if(item.wall!==wall.spec.id||(item.z< -wall.spec.depth/2)!==back)continue
+      if((item.x-x)**2+(item.y-y)**2<radius*radius)return true
+    }
+    return false
+  }
+
   serialize(): SavedFixing[] {
     return this.items.map(({ wall, x, y, z, driven }) => ({ wall, x, y, z, driven }))
   }

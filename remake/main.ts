@@ -1,5 +1,6 @@
 import './style.css'
 import './home.css'
+import './dock.css'
 import {openViewer} from './viewer'
 import {openBenchmark} from './benchmark'
 import * as T from 'three'
@@ -12,11 +13,12 @@ import {checkPlan,clamp,Plan,initialPlan,finishedPlan} from './plan'
 import {Input,el} from './input'
 import type {Edits} from './fracture'
 
-type Mode='transition'|'home'|'play'|'pause'|'inventory'|'help'|'editor'|'complete'|'assign'|'viewer'|'benchmark'|'settings'
+type Mode='transition'|'home'|'play'|'pause'|'inventory'|'help'|'editor'|'complete'|'assign'|'details'|'viewer'|'benchmark'|'settings'
 const slot='wire.hillside.shift.2'+(import.meta.env.DEV&&location.search.includes('inspect=1')?'.inspection':'')
-type Save={v:1,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],portions:number,removed:number,tool:string,pose:number[]}
+type Save={v:1,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],sprayJobs?:CrewOrders['sprayJobs'],mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],portions:number,removed:number,tool:string,pose:number[]}
 const fmt=(h:number)=>[Math.floor(h),Math.round((h%1)*60)].map(n=>String(n).padStart(2,'0')).join(':')
 const set=(key:string,value:string)=>{if(el(key).textContent!==value)el(key).textContent=value}
+const hide=(id:string,value:boolean)=>{const node=el(id);if(node.hidden!==value)node.hidden=value}
 const when=(id:string,f:(e:MouseEvent)=>void)=>{el(id).onclick=f}
 function failure(error:unknown){el('load').hidden=false;set('loadText','Could not initialise the site. '+String(error));console.error(error)}
 
@@ -51,7 +53,7 @@ async function main(){
     if(s?.v===1&&!checkPlan(s.plan)&&s.damage.length===s.plan.walls.length&&s.jobs.length===s.plan.outlets.length&&s.pose.every(Number.isFinite)&&!!s.plan.finished===house)saves.set(house,s)
   }catch{}
   function capture():Save{
-    return {v:1,boxes:work.boxes.save(),gang:work.boxes.gang,pipes:work.pvc.save(),observe,selected:work.selected,low:input.low,crew:world.crewSize,owners:[...orders.owners],mixer:world.station.save(),hammer:[work.blade,work.roll,work.tilt,+work.pointed],guided:work.guided,films:work.jobs.map((_,i)=>work.beds.get(i)?.save()??null),plan:world.plan,portions:world.station.servings,damage:world.walls.map(w=>w.body.serialize()),paint:work.paint,fixings:work.fixings.serialize(),chips:world.coat.chips,jobs:work.jobs,removed:work.removed,tool:work.tool,pose:[p.x,p.y,p.z,p.yaw,p.pitch]}
+    return {v:1,boxes:work.boxes.save(),gang:work.boxes.gang,pipes:work.pvc.save(),observe,selected:work.selected,low:input.low,crew:world.crewSize,owners:[...orders.owners],sprayJobs:orders.sprayJobs,mixer:world.station.save(),hammer:[work.blade,work.roll,work.tilt,+work.pointed],guided:work.guided,films:work.jobs.map((_,i)=>work.beds.get(i)?.save()??null),plan:world.plan,portions:world.station.servings,damage:world.walls.map(w=>w.body.serialize()),paint:work.paint,fixings:work.fixings.serialize(),chips:world.coat.chips,jobs:work.jobs,removed:work.removed,tool:work.tool,pose:[p.x,p.y,p.z,p.yaw,p.pitch]}
   }
   function save(){
     const house=!!world.plan.finished
@@ -69,7 +71,7 @@ async function main(){
     for(const chip of s?.chips??[])world.coat.chip(...chip)
     work.guided=s?.guided??false
     work.reset(s?.jobs,s?.paint,s?.removed,s?.films)
-    orders.reset(s?s.owners??[]:undefined)
+    orders.reset(s?s.owners??[]:undefined,s?.sprayJobs)
     work.boxes.gang=s?.gang===2?2:1
     work.boxes.restore(s?.boxes)
     work.pvc.restore(s?.pipes)
@@ -107,28 +109,54 @@ async function main(){
       el('load').hidden=true
     }catch(error){failure(error)}
   }
+  let hideDock=false,aimDot=false,crewClock=0
+  const updating=()=>mode==='play'||mode==='details'||mode==='assign'||mode==='inventory'
+  const inGame=()=>el('app').classList.contains('onsite')
+  const syncLayout=()=>{
+    const app=el('app'),expanded=inGame()&&mode!=='play'
+    app.classList.toggle('open',expanded)
+    el('hud').hidden=!inGame()||hideDock&&!expanded
+    el('assignSpray').hidden=expanded||observe||orders.pendingSpray===undefined
+    el('observe').hidden=expanded||!observe
+    el('returnSite').hidden=expanded||!observe||!world.plan.finished
+    el('reticle').hidden=mode!=='play'||!aimDot||observe||hideDock
+    el('sheet').hidden=mode==='details'
+    el('briefing').hidden=mode!=='details'
+    for(const [id,pane] of [['order','details'],['case','inventory'],['crewOrders','assign'],['pause','pause']]){
+      el(id).setAttribute('aria-expanded',String(mode===pane))
+    }
+    const canvas=world.renderer.domElement
+    if(canvas.clientWidth!==world.renderer.getSize(viewSize).x||canvas.clientHeight!==viewSize.y)world.resize()
+    if(expanded&&!updating())world.renderer.render(world.scene,world.camera)
+  }
+  const viewSize=new T.Vector2()
+  window.addEventListener('resize',()=>{if(inGame()&&!updating())world.renderer.render(world.scene,world.camera)})
   let frameId=0,disposeExtra:(()=>void)|undefined
   function change(m:Mode){
     disposeExtra?.();disposeExtra=undefined
+    const onSite=m==='help'?inGame():['play','pause','assign','inventory','complete','details'].includes(m)
     mode=m
-    if(m==='play'&&!manual&&!frameId)frameId=requestAnimationFrame(loop)
-    if(m!=='play'&&frameId){cancelAnimationFrame(frameId);frameId=0}
+    el('app').classList.toggle('onsite',onSite)
+    if(updating()&&!manual&&!frameId)frameId=requestAnimationFrame(loop)
+    if(!updating()&&frameId){cancelAnimationFrame(frameId);frameId=0}
     el('viewer').hidden=m!=='viewer'
     el('benchmark').hidden=m!=='benchmark'
-    el('hud').hidden=m!=='play'
-    el('panel').hidden=!['inventory','pause','complete','help','assign','settings'].includes(m)
+    el('panel').hidden=!['inventory','pause','complete','help','assign','settings','details'].includes(m)
     el('home').hidden=m!=='home'&&m!=='settings'
     el('home').inert=m==='settings'
     el('editor').hidden=m!=='editor'
     if(m!=='play'){
       input.unlock();input.clear();work.cancel();work.boxes.show(null);sound.stop()
     }
+    syncLayout()
+    crewClock=0
     last=performance.now()
   }
   function play(gesture?:MouseEvent|KeyboardEvent){
     const entering=mode!=='play'
     entered=true;change('play');sound.unlock();world.view()
     el('message').hidden=true
+    hud(0)
     if(entering)input.enterPlay(gesture)
   }
   const crewButtons=Array.from(el('crewSelect').querySelectorAll<HTMLButtonElement>('[data-crew]'))
@@ -204,6 +232,7 @@ async function main(){
     <label ${input.desktopMouse?'':'hidden'}>Keep mouse in game<input id="lockMouse" type="checkbox" ${input.autoLock?'checked':''}></label>
     <label>Apprentices <output id="crewSize">${world.crewSize}</output><input type="range" min="0" max="3" id="crewCount" value="${world.crewSize}"></label>
     <label>Ultra graphics<input id="ultra" type="checkbox" ${world.ultra?'checked':''}></label>
+    <label>Aiming dot<input id="aimDot" type="checkbox" ${aimDot?'checked':''}></label>
     <label>Work guides<input id="guide" type="checkbox" ${work.guided?'checked':''}></label>
     <label>Sound<input id="volume" type="checkbox" ${sound.enabled?'checked':''}></label>
     </div>`+(fromHome?'<div class="actions"><button id="back" class="primary">Back</button></div>':`<div class="toolgrid">
@@ -212,10 +241,11 @@ async function main(){
     <button id="save">Save shift</button><button id="plan">Site editor</button><button id="keys">Controls</button>
     <button id="restart">Restart shift</button><button id="mainMenu">Main menu</button><button id="full">Fullscreen</button>
     </div><div class="actions"><button id="back" class="primary">Resume ↗</button><button id="tools">Tools</button></div>`))
-    el('sun').oninput=e=>{const h=+(e.target as HTMLInputElement).value;world.plan.sun=h;set('hour',fmt(h));world.site.setSun(h)}
+    el('sun').oninput=e=>{const h=+(e.target as HTMLInputElement).value;world.plan.sun=h;set('hour',fmt(h));world.site.setSun(h);if(!fromHome)world.renderer.render(world.scene,world.camera)}
     el('sensitivity').oninput=e=>input.sensitivity=+(e.target as HTMLInputElement).value
     el('crewCount').oninput=e=>{orders.resize(+(e.target as HTMLInputElement).value);set('crewSize',String(world.crewSize))}
-    el('ultra').onchange=()=>{world.ultra=!world.ultra;world.resize()}
+    el('ultra').onchange=()=>{world.ultra=!world.ultra;world.resize();if(!fromHome)world.renderer.render(world.scene,world.camera)}
+    el('aimDot').onchange=()=>{aimDot=!aimDot}
     el('guide').onchange=()=>work.toggleGuide()
     el('volume').onchange=toggleSound
     el('lockMouse').onchange=e=>{
@@ -239,48 +269,93 @@ async function main(){
     const from=mode;change('help')
     panel('Site controls',`<div class="rows">${[
       ['Walk / run','WASD · Shift'],['Look','Mouse · arrow keys'],['Lock / free mouse','M · Esc releases'],['Visual guides','H'],['Put tools away','I'],['Crouch / jump','C · Space'],
-      ['Use tool','Left hold or E'],['Tools','Q · wheel'],['Crew assignments','J'],['Find work point','T · tap the order'],['Next tool for job','X'],
+      ['Use tool','Left hold or E'],['Tools','Q · wheel'],['Crew assignments','J'],['Send crew to spray line','K'],['Work details','Tab'],['Hide / show controls','U'],['Find work point','T'],['Next tool for job','X'],
       ['Adjust tool','R · [ ] · , .'],['Flat / point chisel','Z'],['Pause / resume','Esc · P'],['Fullscreen','F']
     ].map(a=>'<div>'+a[0]+'<kbd>'+a[1]+'</kbd></div>').join('')}</div>
+    <p>Press 3 and hold use while tracing a route on one wall. Release, then press K or choose Assign spray. An apprentice follows your last line. Open Crew to track progress or recall them. Separate strokes can be assigned one at a time.</p>
     <p>Chisel a recess at least 38 mm deep. Press 5 and aim the outline. R switches 1G and 2G. Click when green to seat the box. Click a loose box again to lift it. H shows the work orders.</p>
     <p>Press L for PVC. Click a box or a chase end, then the other end on the same face. A box can also fit over a loose pipe end. Aim for 32 mm depth along its full width. R cancels the start or lifts the pipe under the crosshair.</p>
     <p>Finished house is optional. Switch rooms on the pause menu. Use Save shift in each room to keep your work after a reload.</p>
     <p>On supported desktops, starting or resuming play keeps the mouse in the game by default. M toggles mouse lock. Esc or Alt releases it. Press P to pause and turn off Keep mouse in game for future sessions. Hold Alt to reposition a free cursor. Left click or E works at the crosshair.</p>
-    <p>On touch, walk with the left pad. Drag the view to look. Hold USE and slide to work. Tap the work order to find the next point. Tap Adjust to rotate the hammer bit or hold it to swap bits.</p>
+    <p>On touch, walk with the left pad. Drag the view to look. Hold USE and slide to work. Open Work and tap Find work point to turn to the next task. Tap Adjust to rotate the hammer bit or hold it to swap bits.</p>
     <p>At the rear mixer, shovel sand into the drum, add water with the hose and collect the batch with the trowel.</p>
     <button id="return" class="primary">Back</button>`)
     when('return',()=>from==='home'?home():pause())
   }
+  function crewLines(){
+    return orders.status().map(s=>{
+      const queue=orders.queue(s.id)
+      const point=s.point>=0?s.point:queue[0]
+      const text=s.spray!==undefined||point===undefined?s.label:
+        'Point '+(point+1)+' · '+(s.point>=0?s.label:'Assigned')
+      const queued=queue.length+orders.sprayJobs.filter(job=>job.owner===s.id).length-1
+      return 'A'+(s.id+1)+' · '+text+(queued>0?' · '+queued+' queued':'')
+    }).join('\n')||'No apprentices on site'
+  }
+  function updateRoster(){
+    set('roster',crewLines())
+    const list=el('sprayTasks')
+    for(const row of Array.from(list.children))if(!orders.sprayJobs.some(job=>row.id==='line'+job.id))row.remove()
+    for(const job of orders.sprayJobs){
+      const id='line'+job.id
+      if(!document.getElementById(id)){
+        const row=document.createElement('div')
+        row.id=id
+        row.innerHTML='<div><strong>Spray line · A'+(job.owner+1)+'</strong><small id="progress'+job.id+'"></small></div><button>Recall</button>'
+        row.querySelector('button')!.onclick=()=>{orders.cancelSpray(job.id);updateRoster();hud(0)}
+        list.append(row)
+      }
+      set('progress'+job.id,'Wall '+job.wall+(job.back?' · Rear':'')+' · '+Math.floor(200*job.cursor/job.points.length)+'% clear')
+    }
+    hide('sendCrew',orders.pendingSpray===undefined)
+    work.jobs.forEach((j,i)=>{
+      const step=el('jobStatus'+i)
+      set(step.id,j.secured?'Inspected ✓':steps[Math.floor(work.progress(i))][1])
+      const control=step.parentElement?.nextElementSibling
+      if(j.secured&&control instanceof HTMLSelectElement)control.disabled=true
+    })
+  }
+  function dispatchSpray(e?:MouseEvent){
+    input.cancelUse()
+    work.cancel()
+    const previous=orders.count
+    const result=orders.assignSpray()
+    if(mode==='assign'&&previous!==orders.count)assignments()
+    if(mode==='assign')updateRoster()
+    else if(mode!=='play')play(e)
+    report(result)
+    hud(0)
+  }
   function assignments(){
     change('assign')
     const staff=orders.status()
-    const roster=()=>orders.status().map(s=>{
-      const queue=orders.queue(s.id)
-      const point=s.point>=0?s.point:queue[0]
-      const text=point===undefined?'Available':'Point '+(point+1)+' · '+(s.point>=0?s.label:'Assigned')
-      return '<div><b>A'+(s.id+1)+'</b> '+text+(queue.length>1?' · '+(queue.length-1)+' queued':'')+'</div>'
-    }).join('')
     panel('Crew assignments',`<div class="crewStaff">
       <label>Apprentices <output id="teamCount">${orders.count}</output><input id="staff" type="range" min="0" max="3" value="${orders.count}"></label>
-      <section id="roster">${roster()}</section>
+      <section id="roster"></section>
     </div>
+    <button class="primary" id="sendCrew">Assign latest spray line · K</button>
+    <div id="sprayTasks" class="ordersList"></div>
+    <p>Spray with 3, release, then press K. Leave room for the apprentice at the wall.</p>
+    <div class="over">Planned installations</div>
     <div class="actions crewActions"><button id="delegate">Assign all</button><button id="recall">Take back all</button></div>
     <div class="ordersList">${work.jobs.map((j,i)=>{
       const o=work.outlets[i]
       const text='Point '+(i+1)+' · '+o.gang+'G · Wall '+o.wall
-      const control=j.secured?'<b>Inspected ✓</b>':'<select aria-label="'+text+'" data-job="'+i+'">'+
+      const control=j.secured?'<b>✓</b>':'<select aria-label="'+text+'" data-job="'+i+'">'+
         ['Me',...staff.map(s=>'Apprentice '+(s.id+1))].map((name,k)=>'<option value="'+(k-1)+'" '+(orders.owners[i]===k-1?'selected':'')+'>'+name+'</option>').join('')+'</select>'
-      return '<div><div><strong>'+text+'</strong><small>'+steps[Math.floor(work.progress(i))][1]+'</small></div>'+control+'</div>'
+      return '<div><div><strong>'+text+'</strong><small id="jobStatus'+i+'"></small></div>'+control+'</div>'
     }).join('')}</div>
-    <p>Each point includes chiselling, box fitting, levelling and recessed PVC. Leave a path to the wall. Take a job back to continue it yourself.</p>
-    <button class="primary" id="teamResume">Resume work ↗</button>`)
+    <p>Planned jobs include the box, mortar, levelling and recessed PVC.</p>
+    <button class="primary" id="teamResume">Resume work</button>`)
+    updateRoster()
     el('staff').oninput=e=>set('teamCount',(e.target as HTMLInputElement).value)
     el('staff').onchange=e=>{orders.resize(+(e.target as HTMLInputElement).value);assignments()}
     when('delegate',()=>{orders.distribute(true);assignments()})
     when('recall',()=>{orders.distribute(false);assignments()})
+    when('sendCrew',dispatchSpray)
     el('sheet').querySelectorAll<HTMLSelectElement>('[data-job]').forEach(s=>s.onchange=()=>{
       orders.assign(Number(s.dataset.job),Number(s.value))
-      el('roster').innerHTML=roster()
+      updateRoster()
     })
     when('teamResume',play)
   }
@@ -304,15 +379,23 @@ async function main(){
     input.cancelUse()
     observe=false;work.equip(id)
     set('toolName',tools[i][1])
-    const ids=Array.from(new Set([id,...['hammer','pvc','box','trowel','level','cutter','spring','drill','driver'].filter(t=>t!==id)])).slice(0,5)
-    el('belt').innerHTML=ids.map(t=>{const n=tools.findIndex(a=>a[0]===t);return '<button data-id="'+t+'" class="'+(t===id?'active':'')+'"><kbd>'+keys[n]+'</kbd>'+tools[n][1]+'</button>'}).join('')+'<button id="case"><kbd>Q</kbd>All tools</button>'
-    el('belt').querySelectorAll<HTMLButtonElement>('[data-id]').forEach(b=>b.onclick=()=>equip(b.dataset.id!))
-    when('case',inventory);el('belt').scrollLeft=0
+  }
+  function details(){
+    change('details')
+    el('briefing').scrollTop=0
+    hud(0)
+  }
+  function toggleDock(){
+    hideDock=!hideDock
+    syncLayout()
   }
   function key(code:string){
     const id=keys.indexOf(code.replace(/^(Digit|Key)/,''))
     if(id>=0){observe=false;equip(tools[id][0]);return}
     switch(code){
+      case 'Tab':details();break
+      case 'KeyU':toggleDock();break
+      case 'KeyK':dispatchSpray();break
       case 'KeyJ':assignments();break
       case 'KeyQ':observe=false;inventory();break
       case 'KeyI':observe=!observe;work.cancel();input.clear();break
@@ -342,11 +425,26 @@ async function main(){
     document.querySelectorAll('.audio').forEach(b=>b.textContent=sound.enabled?'Sound on':'Sound off')
   }
   function hud(dt:number){
-    el('hud').classList.toggle('observing',observe);el('observe').hidden=!observe;el('returnSite').hidden=!observe||!world.plan.finished
-    const n=work.selected,stage=work.stage,t=work.tool
-    const active=orders.status().filter(a=>a.point>=0)
-    set('crewLabel',orders.assigned?'Crew · '+orders.assigned+' assigned':'Assign crew')
-    set('crewStatus',active.map(a=>'A'+(a.id+1)+' · P'+(a.point+1)+' · '+a.label).join('\n'))
+    const t=work.tool,paintReady=orders.pendingSpray!==undefined&&!(t==='spray'&&input.held)
+    hide('assignSpray',!paintReady||mode!=='play'||observe)
+    hide('observe',!observe||mode!=='play')
+    hide('returnSite',!observe||!world.plan.finished||mode!=='play')
+    hide('reticle',mode!=='play'||!aimDot||observe||hideDock)
+    hide('charge',!work.charge)
+    if(work.charge)(el('charge').lastElementChild as HTMLElement).style.left=(100*work.charge)+'%'
+    if(messageTime>0&&(messageTime-=dt)<=0)el('message').hidden=true
+    crewClock-=dt
+    if(dt&&crewClock>0)return
+    crewClock=.15
+    const assigned=orders.assigned
+    hide('crewCountBadge',!assigned)
+    if(assigned)set('crewCountBadge',String(assigned))
+    if(mode==='assign')updateRoster()
+    if(mode!=='details')return
+    const n=work.selected,stage=work.stage
+    set('crewStatus',crewLines())
+    set('showPlan',work.guided?'Hide work guides · H':'Show work guides · H')
+    hide('focusJob',work.done)
     const [needed,title,desc]=steps[stage]
     const i=tools.findIndex(a=>a[0]===needed)
     set('phase',work.done?'FREE WORK':'POINT '+String(n+1).padStart(2,'0')+' / '+String(work.jobs.length).padStart(2,'0')+'   ·   '+work.outlets[n].gang+'G')
@@ -367,16 +465,13 @@ async function main(){
     }
     set('feedback',work.readout())
     set('setting',t==='hammer'?(work.pointed?'Point':Math.round(work.blade*1000)+' mm')+' · '+Math.round(work.roll*180/Math.PI)+'° · R rotate · Z bit':t==='trowel'?world.station.servings+' portions · release in green':tools.find(q=>q[0]===t)![2])
+    if(t==='spray')set('setting','Trace a line · R changes colour · K assigns the last line to an apprentice')
     if(work.freeBox)set('setting',work.boxes.items.length+' fitted · R for '+(work.boxGang===2?'1G':'2G'))
     if(work.freePipe)set('setting',work.pvc.pipes.length+' fitted · '+(work.pvc.start?'R to cancel':liftPipe))
     el('bar').style.width=100*(work.freeBox?work.boxes.fraction:work.freePipe?(work.pvc.start?.5:0):work.total)+'%'
-    el('reticle').classList.toggle('on',!work.reach)
-    el('charge').hidden=!work.charge
-    ;(el('charge').lastElementChild as HTMLElement).style.left=(100*work.charge)+'%'
-    if(messageTime>0&&(messageTime-=dt)<=0)el('message').hidden=true
   }
   function step(dt:number){
-    if(mode!=='play')return
+    if(!updating())return
     world.look(input.axis('ArrowRight','ArrowLeft')*dt*1.35,input.axis('ArrowDown','ArrowUp')*dt*1.0)
     const f=input.axis('KeyW','KeyS')+input.padY,r=input.axis('KeyD','KeyA')+input.padX
     const grounded=p.grounded
@@ -405,10 +500,19 @@ async function main(){
     world.station.update(dt)
     sound.update(dt,moving,p.grounded,work.working?work.tool:world.station.running?'mixer':orders.hammering?'crewHammer':'')
     input.consume();hud(dt)
-    if(work.done&&!ended)finish()
+    if(mode==='play'&&work.done&&!ended)finish()
     world.render(dt)
   }
-  when('crewOrders',assignments)
+  when('crewOrders',e=>mode==='assign'?play(e):assignments())
+  when('case',e=>mode==='inventory'?play(e):inventory())
+  when('order',e=>mode==='details'?play(e):details())
+  when('pause',e=>mode==='pause'?play(e):pause())
+  when('assignSpray',dispatchSpray)
+  when('hideDock',e=>{if(mode!=='play'){hideDock=true;play(e)}else toggleDock()})
+  when('workTeam',assignments)
+  when('showPlan',()=>{work.toggleGuide();hud(0)})
+  when('focusJob',e=>{play(e);work.focus();if(!work.done)equip(steps[work.stage][0])})
+  when('workResume',play);when('fold',play)
   when('observe',()=>{observe=false;input.clear()})
   when('switchRoom',switchRoom);when('returnSite',switchRoom)
   when('begin',play);when('resume',e=>{
@@ -422,11 +526,17 @@ async function main(){
   when('newSite',()=>edit({...initialPlan,name:'New site',walls:initialPlan.walls.slice(0,1),outlets:initialPlan.outlets.slice(0,1)}))
   when('loadLevel',()=>edit(initialPlan,true))
   for(const button of crewButtons)button.onclick=()=>{orders.resize(Number(button.dataset.crew));refreshCrew()}
-  el('order').style.pointerEvents='auto'
-  el('order').onclick=()=>{if(work.freePipe||work.freeBox)return;work.focus();if(!work.done)equip(steps[work.stage][0])}
   document.querySelector<HTMLButtonElement>('.audio')!.onclick=toggleSound
   window.addEventListener('keydown',e=>{
     if(e.repeat||e.defaultPrevented)return
+    if(inGame()&&mode!=='play'&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+      if(mode==='details'&&(e.code==='Escape'||e.code==='Tab')){e.preventDefault();play(e);return}
+      if(e.code==='KeyK'&&mode==='assign'){dispatchSpray();return}
+      if(e.code==='KeyQ'&&mode!=='inventory'){inventory();return}
+      if(e.code==='KeyJ'&&mode!=='assign'){assignments();return}
+      if(e.code==='KeyP'&&mode!=='pause'){pause();return}
+      if(e.code==='KeyU'){play(e);toggleDock();return}
+    }
     if((mode==='settings'||mode==='benchmark')&&e.code==='Escape')home()
     else if(mode==='assign'&&(e.code==='Escape'||e.code==='KeyJ'))play(e)
     else if(mode==='inventory'&&(e.code==='KeyQ'||e.code==='Escape'))play(e)
@@ -449,16 +559,16 @@ async function main(){
   home();equip('hammer');world.render(0)
   el('begin').removeAttribute('disabled')
   el('load').hidden=true
-  const state=()=>({mode,observe,mouseLocked:input.locked,apprentices:orders.status(),owners:orders.owners,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,freeBoxes:work.boxes.save(),boxGang:work.boxGang,freePVC:work.pvc.pipes.map(p=>({links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:{servings:world.station.servings,running:world.station.running,loaded:world.station.loaded},wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,antialias:world.renderer.getContext().getContextAttributes()?.antialias,draws:world.renderer.info.render.calls,triangles:world.renderer.info.render.triangles,textures:world.renderer.info.memory.textures,frames:frames.slice(-60)}})
+  const state=()=>({mode,observe,mouseLocked:input.locked,apprentices:orders.status(),owners:orders.owners,sprayPending:orders.pendingSpray,sprayJobs:orders.sprayJobs.map(({id,owner,wall,back,cursor,points})=>({id,owner,wall,back,cursor,total:points.length/2})),controlsHidden:hideDock,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,freeBoxes:work.boxes.save(),boxGang:work.boxGang,freePVC:work.pvc.pipes.map(p=>({links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:{servings:world.station.servings,running:world.station.running,loaded:world.station.loaded},wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,antialias:world.renderer.getContext().getContextAttributes()?.antialias,draws:world.renderer.info.render.calls,triangles:world.renderer.info.render.triangles,textures:world.renderer.info.memory.textures,frames:frames.slice(-60)}})
   Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
   if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,input,step,load,sound,state}})
   function loop(now:number){
     frameId=0
-    if(mode!=='play')return
+    if(!updating())return
     const dt=(now-last)/1000;last=now
     if(dt>0){frames.push(dt*1000);if(frames.length>120)frames.shift()}
     step(clamp(dt,.001,.1))
-    if(mode==='play'&&!frameId)frameId=requestAnimationFrame(loop)
+    if(updating()&&!frameId)frameId=requestAnimationFrame(loop)
   }
 }
 main().catch(failure)

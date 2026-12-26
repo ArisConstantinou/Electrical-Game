@@ -8,6 +8,8 @@
 
 The default game starts on the construction site. Choose Finished house on the start or pause screen for the separate renovation scene. Save each shift from the pause menu.
 
+- Work (Tab), Tools (Q) and Crew (J) open beside the site. Apprentices keep working while these panels are open. Press P to pause the shift. Press U to hide or restore the entire desktop control bar. The aiming dot is optional in Settings.
+- Press 3 to spray. Hold use and trace a line on a wall, then release and choose Assign spray or press K. Leave room at the wall. The apprentice follows your last unassigned line and cuts a recessed chase for PVC. Each stroke is separate. If the crew size is zero, the first assignment calls in one apprentice. Open Crew to monitor or recall a line. Save shift includes unfinished spray assignments.
 - Use WASD to walk and move the mouse to look. Starting or resuming play keeps the mouse in the game on supported desktops. Press M to toggle capture, Esc or Alt to release, or P to pause. Clear Keep mouse in game in the pause menu to disable automatic capture.
 - Press 4 for the demolition hammer. Hold left click or E to chisel. R rotates the blade and Z swaps bits. Keep the bit on one spot. Fresh clay typically takes 2–3 direct hammer blows. Lean the wide flat blade against it for 3–5 blows to pry off a connected plate. The game saves partial damage. Use the point for smaller cuts. H toggles the plan.
 - Press 5 to seat a box in a recess. L connects recessed PVC between two ends of a clear chase.
@@ -15,7 +17,7 @@ The default game starts on the construction site. Choose Finished house on the s
 - Press Q for the full tool case. Open 3D Models from the main menu to inspect each tool. Performance Test measures a short camera pass over the current site while the shift stays paused.
 - Choose Level Editor for the current site or New Site for a single wall. Save project stores the layout under its name in this browser. Save JSON exports a file for Load Level. Saved shifts include your work and are stored separately.
 
-The menu uses the original artwork with the Hillside engine. The play loop runs only in play mode. The model viewer draws on demand and the performance test stops rendering when the test ends.
+The menu uses the original artwork with the Hillside engine. The shift runs during play and in the three live side panels. Pause and the main menu stop that loop. The model viewer draws on demand and the performance test stops rendering when the test ends.
 
 Use `npm ci` and `npm run dev` for the local preview on port 5365. Run `npm run test:remake` for regression checks. The Pages workflow runs `npm run build` and publishes the Hillside entry from `remake/index.html`.
 

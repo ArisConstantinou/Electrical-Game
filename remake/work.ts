@@ -8,6 +8,7 @@ import {HammerContact} from './contact'
 import {Fixings} from './fixings'
 import {FreePVC} from './free-pvc'
 import {FreeBoxes} from './free-boxes'
+import {SprayPaint,type Stroke} from './spray'
 import { pipeZ, route, surveyGrid, readSurvey, distanceToRun, supportSpans } from './route'
 export const tools=[
   ['spring','Spring','Bend and seat PVC'],['cutter','Cutter','Cut conduit to length'],['spray','Spray','Mark a surface'],
@@ -19,7 +20,7 @@ export const tools=[
 export const keys=['1','2','3','4','5','6','7','8','9','0','V','B','G','L']
 export type Job=Fit & {marked:boolean,levelled:boolean}
 export const emptyJob=():Job=>({marked:false,placed:false,angle:0,mortar:0,wet:0,pipe:false,bent:false,cut:false,secured:false,levelled:false})
-export type Stroke={id:number,x:number,y:number,z:number,r:number,color:number}
+export type {Stroke}
 export function completion(job:Job,fit:number,chase:number){
   if(fit<1)return fit
   if(chase<1)return 1+chase
@@ -63,7 +64,13 @@ function line(points:T.Vector3[],color:number,opacity=1){
 }
 const v=(x:number,y:number,z=0)=>new T.Vector3(x,y,z)
 export class Work{
-  jobs:Job[]=[];art:T.Group[]=[];guides=new T.Group();marks=new T.Group();paint:Stroke[]=[]
+  jobs:Job[]=[];art:T.Group[]=[];guides=new T.Group()
+  private markings=new SprayPaint()
+  get marks(){return this.markings.root}
+  get paint():Stroke[]{return this.markings.paint}
+  get markRevision(){return this.markings.revision}
+  reserveSprayRun(id:number){this.markings.reserve(id)}
+  clearSprayRun(id:number){this.markings.clearRun(id)}
   private opening:ReturnType<typeof sampleOpening>[]=[]
   fixings=new Fixings()
   boxes=new FreeBoxes(this)
@@ -100,7 +107,7 @@ export class Work{
   paths:T.Vector3[][]=[];runs:ReturnType<typeof readSurvey>[]=[]
   private grids:{coarse:ReturnType<typeof surveyGrid>,fine?:ReturnType<typeof surveyGrid>}[]=[]
   private tape:T.Vector3|null=null; private ruler=new T.Group()
-  private measured='';private lastMark:T.Vector3|null=null
+  private measured=''
   selected=0;removed=0;guided=false;blade=.05;roll=0;tilt=0;pointed=false
   spray=0xf75722; pulse=0;charge=0;held=0;cooldown=0;repeat=0;working=false;tool='hammer'
   atStation=false;holdStopped=false;
@@ -124,9 +131,9 @@ export class Work{
     this.toss=null;this.flick=-1;this.throws.clear();this.crewPours.clear();this.beds.clear();this.supports.clear();this.pouring=-1
     this.cancel();this.repeat=0;this.selected=0;this.removed=removed
     this.jobs=jobs?structuredClone(jobs):this.outlets.map(emptyJob)
-    this.art=[];this.paint=[]
-    for(const g of [this.guides,this.marks,this.ruler])while(g.children.length)disposeGroup(g.children[0])
-    this.tape=null;this.measured='';this.lastMark=null;this.opening=[]
+    this.art=[]
+    for(const g of [this.guides,this.ruler])while(g.children.length)disposeGroup(g.children[0])
+    this.tape=null;this.measured='';this.opening=[]
     this.paths=this.outlets.map(o=>route(o,this.wall(o).spec));this.runs=[]
     this.grids=this.paths.map(path=>({coarse:surveyGrid(path)}))
     this.outlets.forEach((_,i)=>{
@@ -140,7 +147,7 @@ export class Work{
       if(j.mortar>0)this.bed(i,films?.[i]??undefined)
       if(j.secured&&this.dabs(i).length!==3)j.pipe=j.secured=false
     })
-    for(const p of strokes)this.addMark(p)
+    this.markings.restore(strokes,this.world.walls)
     this.advance();this.drawGuide()
   }
   inspect(i:number){
@@ -305,25 +312,12 @@ export class Work{
     this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.24;this.fx('equip')
     if(tool!=='tape'){this.tape=null;this.measured='';while(this.ruler.children.length)disposeGroup(this.ruler.children[0])}
   }
-  cancel(){this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.lastMark=null}
+  cancel(){this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
   addMark(stroke:Stroke){
-    const w=this.world.walls.find(w=>w.spec.id===stroke.id);if(!w)return
-    const m=new T.Mesh(new T.CircleGeometry(stroke.r,14),new T.MeshStandardMaterial({color:stroke.color,roughness:.9,transparent:true,opacity:.83,polygonOffset:true,polygonOffsetFactor:-2}))
-    m.position.copy(w.root.localToWorld(v(stroke.x,stroke.y,stroke.z)));m.rotation.copy(w.root.rotation)
-    if(stroke.z< -w.spec.depth*.95)m.rotateY(Math.PI)
-    m.raycast=()=>{};this.marks.add(m);this.paint.push(stroke)
-    if(this.paint.length>900){disposeGroup(this.marks.children[0]);this.paint.shift()}
+    const wall=this.world.walls.find(w=>w.spec.id===stroke.id)
+    if(wall)this.markings.add(stroke,wall)
   }
-  mark(hit:Aim){
-    const {wall,local:p}=hit
-    const start=this.lastMark&&this.lastMark.distanceTo(hit.world)<.32?wall.root.worldToLocal(this.lastMark.clone()):p
-    const count=Math.ceil(start.distanceTo(p)/.011)||1
-    for(let i=1;i<=count;i++){
-      const a=start.clone().lerp(p,i/count)
-      this.addMark({x:a.x,y:a.y,z:a.z+(hit.back?-.003:.003),id:wall.spec.id,r:.016+Math.random()*.003,color:this.spray})
-    }
-    this.lastMark=hit.world.clone()
-  }
+  mark(hit:Aim){this.markings.mark(hit,this.spray)}
   cut(hit:Aim,crew=false){
     const {wall,local:p}=hit
     const r=crew?.038:this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
@@ -342,12 +336,7 @@ export class Work{
       if(!hit.back||wall.body.depthAt(p.x,p.y)>.16)this.world.coat.chip(wall.spec.id,p.x,p.y,r)
     }
     this.removed+=d
-    for(let i=this.paint.length-1;i>=0;i--){
-      const m=this.paint[i]
-      if(m.id===wall.spec.id&&Math.hypot(m.x-p.x,m.y-p.y)<r+.009){
-        this.paint.splice(i,1);disposeGroup(this.marks.children[i])
-      }
-    }
+    this.markings.cut(hit,r)
     let guideChanged=false
     for(const [i,o] of this.outlets.entries()){
       if(o.wall!==wall.spec.id)continue
@@ -462,6 +451,7 @@ export class Work{
     if(t==='trowel'&&down&&!this.atStation&&!this.casting)this.charge=clamp(this.held/1.12,0,1)
     const cast=this.charge
     const stationRelease=released&&this.atStation
+    if(t==='spray'&&(pressed||!down||!this.contact||this.reach))this.markings.end()
     if(released)this.cancel()
     if(stationRelease)return
     if(pressed&&['trowel','shovel','hose'].includes(t)){
@@ -515,7 +505,7 @@ export class Work{
       return
     }
     if(t==='spray'){
-      if(!this.lastMark||this.lastMark.distanceTo(hit.world)>.007)this.mark(hit)
+      this.mark(hit)
       if(j)j.marked=true
       this.repeat=.024;return
     }

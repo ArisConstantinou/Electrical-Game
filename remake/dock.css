@@ -1,0 +1,117 @@
+/* The canvas, tool shelf and expanded panel occupy separate grid cells.
+   Only the optional sight is positioned inside the camera viewport. */
+#scene {position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
+#view {position:absolute}
+#reticle {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none;width:5px;height:5px;border-radius:50%;background:white;box-shadow:0 0 0 1px #19252299}
+#app.onsite {
+  --orange:#ffdb43;--ink:#172a27;--line:#ffffff24;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
+  background:#12211f
+}
+.onsite #scene {grid-area:1/1}
+.onsite #panel,.onsite #hud {position:relative;inset:auto;width:auto;height:auto;min-width:0;min-height:0}
+.onsite #panel {
+  grid-area:1/2;width:clamp(332px,29vw,420px);display:block;
+  padding:0;background:#172b28;border-left:1px solid var(--line);backdrop-filter:none;
+}
+.onsite #sheet,.onsite #briefing {
+  padding:25px 22px 24px;overflow:auto;touch-action:pan-y;
+  height:100%;max-height:none;background:none;border:0;border-radius:0;scrollbar-color:#506761 #172b28
+}
+.onsite #sheet>.over,.onsite #briefing>.over {margin-right:38px;color:#c2d6c9;font:700 11px/1.4 Bahnschrift,Arial,sans-serif;letter-spacing:.13em}
+.onsite #panel h2 {margin:8px 18px 22px 0;font:700 29px/1.05 Bahnschrift,Arial,sans-serif;letter-spacing:-.03em}
+.onsite #panel p {font-size:14px;color:#c6d6d1;line-height:1.55}
+.onsite #panel button,.onsite #panel select {border-radius:7px;background:#243d38;font-size:14px}
+.onsite #panel button.primary,.onsite #panel button.active {color:var(--ink);background:var(--orange);border-color:#e4bb10}
+.onsite #panel button:hover {border-color:#ffdf62}
+.onsite #panel .actions {margin-top:15px;gap:8px}
+.onsite #panel .actions button {padding:9px;min-width:0;white-space:normal;flex:auto;justify-content:center}
+#fold {position:absolute;right:13px;top:10px;z-index:1;min-width:40px;padding:0}
+.onsite #panel #fold {font:23px Arial,sans-serif;background:#172b28}
+#app:not(.onsite) #fold {display:none}
+.onsite #panel .toolgrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.onsite #panel .toolgrid button {padding:11px 12px}
+.onsite #panel .toolgrid b {font-size:15px;margin-bottom:5px;opacity:1}
+.onsite #panel .rows label {flex-wrap:wrap}
+.onsite #panel .rows input[type=range] {margin-left:auto;max-width:38%}
+.onsite #panel .rows input[type=checkbox] {width:18px;height:18px}
+.onsite #panel .rows kbd {font-size:12px;text-align:right}
+.onsite #panel .ordersList select {padding:6px;max-width:45%}
+.onsite #panel .crewStaff {background:#0e221e}
+.onsite #panel .crewStaff b {color:#ffd947}
+#roster {white-space:pre-line;font-size:13px;line-height:1.55;margin-top:6px;color:#d4e5db}
+#sprayTasks:empty {display:none}
+#sprayTasks button {padding:6px 12px}
+.onsite #panel #sendCrew {width:100%;margin-top:13px}
+#briefing .part {border-top:1px solid var(--line);padding:17px 0 20px}
+#briefing h3 {margin:5px 0;font-size:20px}
+#briefing .part button {display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px}
+#briefing #crewStatus {white-space:pre-line}
+#workResume,#teamResume,#panel #return {width:100%}
+.track {background:#ffffff20;height:5px;border-radius:3px;overflow:hidden;margin:12px 0 17px}
+#bar {background:var(--orange);height:100%}
+.onsite #hud {
+  grid-area:2/1/3/-1;display:flex;align-items:center;gap:12px;
+  padding:4px max(10px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  border-top:1px solid #495a53;background:#142521;
+  color:#f2f2e7;font:600 14px/1.2 Bahnschrift,"Segoe UI",sans-serif;
+}
+#dock,#dispatch,#touch {display:flex;align-items:center;gap:4px;min-width:0}
+#dispatch {flex:1;gap:12px;justify-content:flex-end}
+#message {order:-1;color:#e4e6d9;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#hud button {display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px;border:1px solid transparent;border-radius:6px;white-space:nowrap;background:transparent}
+#hud svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#hud kbd,#briefing kbd {display:inline-block;font:600 11px/1.2 Consolas,monospace;text-transform:uppercase;letter-spacing:.03em;padding:3px 5px;border:1px solid #ffffff40;border-radius:4px;color:#c3d1c9}
+#hud button:hover,#hud button:focus-visible {background:#30483f;outline:1px solid #7d9788}
+#hud button[aria-expanded=true],#touch button.on {background:#30483f;color:#ffdf62}
+#hud #assignSpray,#touch #use {color:var(--ink);background:var(--orange);font-weight:700}
+#hud #assignSpray {flex-shrink:0}
+#hud #assignSpray kbd {border-color:#172a2755;color:inherit}
+#crewCountBadge {font-size:12px;color:#fff4bb}
+#hud #hideDock {border-left:1px solid var(--line);border-radius:0;padding:4px 7px 4px 14px;color:#bdcfc3}
+#charge {position:relative;width:min(180px,100%);height:9px;border-radius:9px;background:linear-gradient(90deg,#46615d 42%,#9ddb82 42% 58%,#46615d 58%)}
+#charge i {position:absolute;width:3px;height:17px;background:white;top:-4px;left:0}
+#walk,#touch {display:none}
+@media (max-width:900px),(any-pointer:coarse){
+  #hud button {min-width:44px;padding:5px 9px;gap:5px}
+  #hud kbd,#hud #hideDock {display:none}
+  .onsite #hud {gap:6px}
+  .onsite #panel {width:clamp(306px,45vw,360px)}
+  .onsite #sheet,.onsite #briefing {padding:21px 16px}
+}
+@media (any-pointer:coarse){
+  .onsite #hud {min-height:78px}
+  #walk {width:68px;height:68px;flex-shrink:0;touch-action:none;border-radius:50%;background:#213b33;border:1px solid #658176;display:grid;place-items:center}
+  #walk i {display:block;width:40%;height:40%;border-radius:50%;background:#adbfaf;pointer-events:none}
+  #touch {display:flex;gap:5px}
+  #hud #touch button {background:#243d38;border:1px solid #ffffff38;touch-action:none;min-height:49px}
+  #hud #touch #use {background:var(--orange);height:58px;min-width:60px;border-radius:40px;text-transform:uppercase}
+  #hud #touch button.on {background:#527967}
+  #hud #touch #jump {font-size:21px}
+  .onsite.open #walk,.onsite.open #touch {display:none}
+  #hud #dock button {flex-direction:column;gap:3px;font-size:12px}
+}
+@media (max-width:800px){
+  #hud #dock button span,#hud #crewCountBadge {display:none}
+  #hud #dock button {width:44px;padding:0}
+  #hud #dispatch {gap:4px}
+  #hud #dispatch button {font-size:12px}
+  #hud #assignSpray svg {display:none}
+  #hud #message {font-size:12px;white-space:normal;line-height:1.3;max-height:3.9em}
+}
+@media (max-width:675px) {
+  .onsite #hud {flex-wrap:wrap;justify-content:space-between;padding-inline:6px;gap:4px 0}
+  #dock {order:-1;gap:2px}
+  #dispatch {order:-1;flex:0 1 calc(100% - 184px)}
+  #dispatch:has(>button:not([hidden])) #message {display:none}
+  #hud #dispatch button {padding:5px;font-size:12px;white-space:normal}
+  #hud #dispatch #assignSpray {max-width:100%}
+  #hud #touch button {font-size:12px;padding:4px}
+  #walk {margin-left:3px}
+  .onsite #panel {width:min(100vw,360px)}
+}
+@media (max-width:520px) {
+  .onsite.open {grid-template-columns:1fr}
+  .onsite.open #scene {visibility:hidden}
+  .onsite.open #panel {width:100%;grid-area:1/1}
+}

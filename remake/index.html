@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#131b1c"><title>Wire the House · Hillside</title><link rel="icon" href="data:,">
 </head><body><main id="app">
 <div id="load" hidden><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span></div>
-<canvas id="view" tabindex="0" aria-label="First person construction site"></canvas>
+<div id="scene"><canvas id="view" tabindex="0" aria-label="First person construction site"></canvas><i id="reticle" hidden></i></div>
 <section id="home" inert aria-label="Main menu">
   <div class="desk">
     <header>
@@ -67,22 +67,58 @@
 </section>
 <div id="viewer" hidden></div>
 <div id="benchmark" hidden></div>
-<section id="hud" hidden>
-  <button id="returnSite" class="glass" hidden>Back to site</button>
-  <button id="observe" class="glass" hidden>Pick up tools · I</button>
-  <div id="order" class="glass"><div class="over" id="phase"></div><strong id="next"></strong><small id="instruction"></small><div class="track"><div id="bar"></div></div></div>
-  <div class="hudtop"><button id="crewOrders"><span><kbd>J</kbd> <strong id="crewLabel">Crew</strong></span><small id="crewStatus"></small></button><button id="pause" aria-label="Pause">Ⅱ</button></div>
-  <div id="reticle"><i></i></div><div id="feedback"></div>
-  <div id="toolInfo" class="glass"><strong id="toolName"></strong><span id="setting"></span></div>
-  <div id="belt" class="glass"></div>
-  <div id="message" hidden></div>
-  <div id="charge" hidden><div></div><i></i></div>
-  <div id="touch">
-    <div id="walk"><i></i></div>
-    <button id="jump" aria-label="Jump">↑</button><button id="crouch">Low</button><button id="use">USE</button>
-    <button id="adjust">Adjust</button>
+<section id="hud" hidden aria-label="Site controls">
+  <div id="walk" aria-label="Move"><i></i></div>
+  <nav id="dock" aria-label="Site panels">
+    <button id="order" aria-label="Work details" aria-expanded="false" aria-controls="briefing" title="Work details (Tab)">
+      <svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM8 12h8M8 16h5"/></svg><span>Work</span><kbd>Tab</kbd>
+    </button>
+    <button id="case" aria-label="Tools" aria-expanded="false" aria-controls="sheet" title="Tool case (Q)">
+      <svg viewBox="0 0 24 24"><path d="M8 7V4h8v3M3 7h18v13H3zM3 12h18M8 11v3m8-3v3"/></svg><span>Tools</span><kbd>Q</kbd>
+    </button>
+    <button id="crewOrders" aria-label="Crew assignments" aria-expanded="false" aria-controls="sheet" title="Crew assignments (J)">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 19v-1a7 5 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 5"/></svg><span>Crew</span><kbd>J</kbd><b id="crewCountBadge" hidden></b>
+    </button>
+    <button id="pause" aria-label="Pause" aria-controls="sheet" aria-expanded="false" title="Pause (P)">
+      <svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3"/></svg><span>Pause</span><kbd>P</kbd>
+    </button>
+  </nav>
+  <div id="dispatch">
+    <button id="assignSpray" hidden title="Send a worker to chisel your latest spray line (K)" aria-label="Assign spray line to an apprentice">
+      <svg viewBox="0 0 24 24"><path d="M4 20 14 10m-3-3 6 6 4-4-6-6h-5l-4 4z"/></svg>Assign spray<kbd>K</kbd>
+    </button>
+    <button id="observe" hidden>Pick up tools</button>
+    <button id="returnSite" hidden>Back to site</button>
+    <div id="charge" hidden aria-label="Mortar throw power"><i></i></div>
+    <output id="message" aria-live="polite" hidden></output>
   </div>
+  <div id="touch">
+    <button id="jump" aria-label="Jump">↑</button><button id="crouch">Low</button>
+    <button id="adjust">Adjust</button><button id="use">Use</button>
+  </div>
+  <button id="hideDock" title="Hide controls · U to restore" aria-label="Hide controls, press U to restore">
+    <svg viewBox="0 0 24 24"><path d="m6 7 6 5 6-5M6 13l6 5 6-5"/></svg><kbd>U</kbd>
+  </button>
 </section>
-<section id="panel" hidden><div id="sheet"></div></section>
+<aside id="panel" hidden>
+  <button id="fold" aria-label="Close panel" title="Return to work">×</button>
+  <div id="sheet"></div>
+  <section id="briefing" hidden>
+    <div class="over">On site</div><h2>Work details</h2>
+    <div class="part">
+      <div class="over" id="phase"></div><h3 id="next"></h3>
+      <p id="instruction"></p><div class="track"><div id="bar"></div></div>
+      <button id="focusJob">Find work point <kbd>T</kbd></button>
+    </div>
+    <div class="part"><div class="over">In hand</div><h3 id="toolName"></h3>
+      <div id="setting"></div><p id="feedback"></p>
+      <button id="showPlan">Show work guides <kbd>H</kbd></button>
+    </div>
+    <div class="part"><div class="over">Crew</div><p id="crewStatus"></p>
+      <button id="workTeam">Crew assignments <kbd>J</kbd></button>
+    </div>
+    <button class="primary" id="workResume">Resume work</button>
+  </section>
+</aside>
 <section id="editor" hidden></section>
 </main><script type="module" src="./main.ts"></script></body></html>

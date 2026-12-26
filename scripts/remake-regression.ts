@@ -10,6 +10,8 @@ import {wallRayCases} from './wall-ray-cases'
 wallRayCases()
 import {crewCases} from './crew-cases'
 crewCases()
+import {sprayCases} from './spray-cases'
+sprayCases()
 import * as T from 'three'
 import {Work} from '../remake/work'
 import {bedding} from '../remake/mortar'
