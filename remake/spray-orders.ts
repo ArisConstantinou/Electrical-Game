@@ -9,13 +9,22 @@ import type {CrewPose} from './crew-task'
 
 // Retain the trace in wall space. A strike can remove several painted dots
 // before the web behind them is deep enough to seat a conduit.
-export type SprayJob={id:number,owner:number,wall:number,back:boolean,color:number,points:number[],cursor:number}
+export type Stamp={x:number,y:number,gang:1|2,run:number,id?:number}
+export type SprayJob={
+  id:number,owner:number,wall:number,back:boolean,color:number,points:number[],cursor:number
+  paused?:boolean,stamp?:boolean,ends?:[Stamp|null,Stamp|null],lead?:number[],leadCursor?:number
+  cut?:boolean,bent?:boolean,pipeId?:number,repair?:{x:number,y:number}
+}
 export function validSpray(job:SprayJob,work:Work){
-  if(!job||!Number.isSafeInteger(job.id)||job.id<1||!Number.isInteger(job.owner)||job.owner<0||
+  if(!job||!Number.isSafeInteger(job.id)||job.id<1||!Number.isInteger(job.owner)||job.owner< -1||
     job.owner>=work.world.crewSize||typeof job.back!=='boolean'||!Array.isArray(job.points))return false
   const wall=work.world.walls.find(w=>w.spec.id===job.wall)
   const {points:p,cursor}=job
-  if(!wall||!p.length||p.length%2||p.length>sprayCapacity*2||!Number.isInteger(cursor)||cursor<0||cursor>=p.length/2)return false
+  if(!wall||!p.length||p.length%2||p.length>sprayCapacity*2||!Number.isInteger(cursor)||cursor<0||cursor>p.length/2)return false
+  if(job.ends&&(!Array.isArray(job.ends)||job.ends.length!==2||job.ends.some(b=>b&&
+    (![1,2].includes(b.gang)||!Number.isSafeInteger(b.run)||!Number.isFinite(b.x)||!Number.isFinite(b.y)||
+     Math.abs(b.x)>wall.spec.width/2||b.y<0||b.y>wall.spec.height))))return false
+  if(job.stamp&&!job.ends?.[0])return false
   for(let i=0;i<p.length;i+=2){
     if(!Number.isFinite(p[i])||!Number.isFinite(p[i+1])||Math.abs(p[i])>wall.spec.width/2+.01||
       p[i+1]<-.01||p[i+1]>wall.spec.height+.01)return false
@@ -23,7 +32,7 @@ export function validSpray(job:SprayJob,work:Work){
   return true
 }
 
-function depth(wall:Wall,x:number,y:number,back:boolean){
+export function depth(wall:Wall,x:number,y:number,back:boolean){
   if(!back){
     const plaster=wall.frontAt?.(x,y)
     if(plaster)return -plaster
@@ -66,7 +75,9 @@ export function nextSprayHit(job:SprayJob,wall:Wall):Aim|string|undefined{
     const i=job.cursor*2,x=p[i],y=p[i+1]
     if(Math.abs(x)>width/2-.015||y<.015||y>height-.015)return 'Too close to the wall edge'
     for(const [dx,dy] of offsets){
-      const u=x+dx,v=y+dy,d=depth(wall,u,v,back)
+      const u=x+dx,v=y+dy
+      if(job.ends?.some(b=>b?.id&&Math.abs(u-b.x)<(b.gang===1?.039:.074)&&Math.abs(v-b.y)<.039))continue
+      const d=depth(wall,u,v,back)
       if(!Number.isFinite(d)||d>=thickness-.0001){
         if(!dx&&!dy)return 'No backing behind this mark'
         continue
@@ -90,9 +101,11 @@ export function sprayPose(hit:Aim):CrewPose{
     phase:0,gang:1,angle:0,tool:'hammer',action:'chisel'}
 }
 
-export function sprayBlocked(w:Work,hit:Aim){
+export function sprayBlocked(w:Work,hit:Aim,job?:SprayJob){
   const {wall,local:p,back}=hit
-  if(w.boxes.near(hit,.05)||w.pvc.near(hit,.065))return 'Clear loose fittings'
+  const box=w.boxes.near(hit,.05)
+  const linked=box&&job?.ends?.some(end=>end?.id===box.id)
+  if(box&&(!linked||w.boxes.near(hit,.001))||w.pvc.near(hit,.065))return 'Clear loose fittings'
   if(w.fixings.near(wall,p.x,p.y,back,.055))return 'Fixing in the way'
   if(!back){
     if(w.world.plan.finished&&wall.spec.id===1&&occupiedByFixture(p.x,p.y))return 'Existing installation'
@@ -107,9 +120,9 @@ export function sprayBlocked(w:Work,hit:Aim){
 }
 
 // Another operator may have cleared this spot during the approach.
-export function currentSprayHit(hit:Aim){
+export function currentSprayHit(hit:Aim,required=clearance){
   const {wall,local:p,back}=hit
   const d=depth(wall,p.x,p.y,back)
-  return d<clearance&&Math.abs((back?-wall.spec.depth+d:-d)-p.z)<.0001&&
+  return d<required&&Math.abs((back?-wall.spec.depth+d:-d)-p.z)<.0001&&
     !!hit.render===(!back&&!!wall.frontAt?.(p.x,p.y))
 }

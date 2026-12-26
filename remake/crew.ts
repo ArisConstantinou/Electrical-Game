@@ -353,7 +353,9 @@ class Apprentice {
     this.pose(weight)
     // The IK solver updates just the ancestors it reads. Three propagates
     // the final pose to the complete skin once, immediately before rendering.
-    this.hands.update(dt,this.ready?this.order:null)
+    const action=this.order?.action
+    const ready=this.ready,carrying=!ready&&(action==='empty'||action==='tipCement'||action==='refill')
+    this.hands.update(dt,ready||carrying?this.order:null,carrying)
   }
   private pose(weight:number) {
     const {time:t,body,feet,model,look,crouch,working}=this

@@ -4,13 +4,15 @@ import {distanceToRun} from './route'
 import {steps,type Work} from './work'
 import type {Aim} from './world'
 import type {CrewPose} from './crew-task'
-import {currentSprayHit,nextSprayHit,returnSprayLine,sprayBlocked,sprayPose,validSpray,type SprayJob} from './spray-orders'
+import {applyInstallation,installPose,nextInstallation,type Action} from './spray-install'
+import {planSpray,related} from './spray-plan'
+import {currentSprayHit,returnSprayLine,sprayBlocked,sprayPose,validSpray,type SprayJob} from './spray-orders'
 
 const actions=['chisel','chisel','fit','bed','level','cut','bend','seat','secure']
 const times=[.21,.19,1.12,1.04,1.35,1.18,1.58,1.43,1.12]
 const reach=[.87,.87,.43,.60,.43,.43,.47,.43,.60]
-const supplyNames:Record<string,string>={scoop:'Load sand',empty:'Fill drum',water:'Add water',mix:'Mix mortar',refill:'Refill pail'}
-type Motion={i:number,stage:number,pose:CrewPose,hit?:Aim,duration:number,elapsed:number,applied:boolean}
+const supplyNames:Record<string,string>={scoop:'Load sand',empty:'Fill drum',cement:'Scoop cement',tipCement:'Add cement to drum',collect:'Collect mortar',water:'Add water',mix:'Mix mortar',refill:'Refill pail'}
+type Motion={task?:Action,i:number,stage:number,pose:CrewPose,hit?:Aim,duration:number,elapsed:number,applied:boolean}
 type Worker={motion?:Motion,label:string,point:number,blocked:string,motor:number,spray?:SprayJob,misses?:number,stalled?:Aim}
 const idle=():Worker=>({label:'Available',point:-1,blocked:'',motor:0})
 
@@ -19,36 +21,47 @@ const idle=():Worker=>({label:'Available',point:-1,blocked:'',motor:0})
 export class CrewOrders {
   owners:number[]=[]
   sprayJobs:SprayJob[]=[]
+  autoSpray=true
+  finishedLines:SprayJob[]=[]
+  private waiting=false
   private markRevision=-1
   private pending?:number
   private actors=[idle(),idle(),idle()]
   private supplier=-1
   constructor(readonly work:Work){this.reset()}
   get count(){return this.work.world.crewSize}
-  get assigned(){return this.sprayJobs.length+this.owners.filter((id,i)=>id>=0&&!this.work.jobs[i].secured).length}
+  get assigned(){return this.sprayJobs.filter(j=>!j.paused).length+this.owners.filter((id,i)=>id>=0&&!this.work.jobs[i].secured).length}
   get pendingSpray(){
     const w=this.work
     if(this.markRevision!==w.markRevision){
       this.markRevision=w.markRevision
       this.pending=undefined
-      const active=new Set(this.sprayJobs.map(j=>j.id))
+      const active=new Set(this.sprayJobs.flatMap(j=>[j.id,...(j.ends??[]).map(b=>b?.run)]))
       for(let i=w.paint.length-1;i>=0;i--){
         const run=w.paint[i].run
         if(run!==undefined&&!active.has(run)){this.pending=run;break}
       }
     }
-    return this.pending
+    return this.pending??this.sprayJobs.find(j=>j.paused)?.id
   }
-  reset(saved?:number[],spray?:SprayJob[]){
+  reset(saved?:number[],spray?:SprayJob[],finished?:SprayJob[]){
     this.actors=[idle(),idle(),idle()]
     this.supplier=-1
     this.markRevision=-1
     this.sprayJobs=[]
+    this.finishedLines=[]
+    if(Array.isArray(finished))for(const j of finished.slice(-32)){
+      if(!validSpray({...j,owner:-1},this.work)||j.ends)continue
+      this.finishedLines.push({...j,owner:-1})
+      this.work.reserveSprayRun(j.id)
+    }
     if(Array.isArray(spray))for(const job of spray){
       if(!validSpray(job,this.work)||this.sprayJobs.some(j=>j.id===job.id))continue
-      this.sprayJobs.push({...job,points:[...job.points]})
+      this.sprayJobs.push({...structuredClone(job),owner:job.paused?-1:job.owner})
       this.work.reserveSprayRun(job.id)
+      for(const b of job.ends??[])if(b)this.work.reserveSprayRun(b.run)
     }
+    this.waiting=this.sprayJobs.some(j=>j.owner<0&&!j.paused)
     this.owners=this.work.jobs.map((_,i)=>{
       const owner=saved?.[i]
       if(owner!==undefined&&Number.isInteger(owner)&&owner>=0&&owner<this.count)return owner
@@ -59,7 +72,7 @@ export class CrewOrders {
     const w=this.work.world
     w.crewSize=clamp(Math.round(count),0,3)
     this.owners=this.owners.map(id=>id>=w.crewSize?-1:id)
-    for(const job of [...this.sprayJobs])if(job.owner>=w.crewSize)this.cancelSpray(job.id)
+    for(const job of [...this.sprayJobs])if(!w.crewSize||job.owner>=w.crewSize)this.cancelSpray(job.id)
     for(let id=w.crewSize;id<this.actors.length;id++)this.release(id)
     w.crew.setCount(w.crewSize)
   }
@@ -81,38 +94,84 @@ export class CrewOrders {
     let k=0
     this.work.jobs.forEach((j,i)=>{if(!j.secured)this.assign(i,all?k++%this.count:-1)})
   }
-  assignSpray(){
-    const id=this.pendingSpray
-    if(id===undefined)return 'Spray a new line on the wall first'
-    const marks=this.work.paint.filter(p=>p.run===id)
-    const first=marks[0]
-    if(!first||marks.some(m=>m.id!==first.id||m.back!==first.back))return 'Keep the spray line on one wall face'
-    if(!this.count)this.resize(1)
-    let owner=0,least=Infinity
-    for(let i=0;i<this.count;i++){
-      const load=this.queue(i).length+this.sprayJobs.filter(j=>j.owner===i).length
-      if(load<least){least=load;owner=i}
+  private detach(job:SprayJob){
+    const i=this.sprayJobs.indexOf(job)
+    if(i>=0)this.sprayJobs.splice(i,1)
+    const f=this.finishedLines.indexOf(job)
+    if(f>=0)this.finishedLines.splice(f,1)
+    if(this.actors[job.owner]?.spray===job)this.release(job.owner)
+    this.markRevision=-1
+  }
+  private loadFor(id:number){
+    return this.queue(id).length+this.sprayJobs.filter(j=>j.owner===id).length
+  }
+  private delegate(run:number,manual=false){
+    const plan=planSpray(this.work,run,this.sprayJobs,this.finishedLines,manual)
+    if(!plan)return 'Check the spray mark'
+    const {job,join}=plan
+    if(!this.count&&manual)this.resize(1)
+    for(const j of join)this.detach(j)
+    // Keep an apprentice with their own half-finished recess. Otherwise,
+    // free workers take one route each before any queued route is started.
+    let owner=join.find(j=>j.owner>=0&&j.owner<this.count)?.owner??-1
+    if(owner<0){
+      let least=manual?Infinity:1
+      for(let i=0;i<this.count;i++){
+        const load=this.loadFor(i)
+        if(load<least){least=load;owner=i}
+      }
     }
-    const job={id,owner,wall:first.id,back:!!first.back,color:first.color,points:marks.flatMap(p=>[p.x,p.y]),cursor:0}
-    if(!validSpray(job,this.work))return 'Check the spray line'
-    const queued=this.sprayJobs.some(j=>j.owner===owner)
-    this.work.reserveSprayRun(id)
+    job.paused=false
+    job.owner=owner
+    this.work.reserveSprayRun(run)
     this.sprayJobs.push(job)
     this.markRevision=-1
-    return 'Apprentice '+(owner+1)+(queued?' · Spray line queued':' · Spray line assigned · Step aside')
+    const name=job.stamp?'Box':job.ends?'Box and PVC':'Chase'
+    if(owner<0){this.waiting=true;return name+' queued · Waiting for a free apprentice'}
+    return 'A'+(owner+1)+' · '+name+' assigned · Step aside'
+  }
+  assignSpray(){
+    const id=this.pendingSpray
+    if(id===undefined)return 'Spray a box or a line first'
+    return this.sprayJobs.some(j=>j.id===id&&j.paused)?this.resumeSpray(id):this.delegate(id,true)
+  }
+  resumeSpray(id:number){
+    const job=this.sprayJobs.find(j=>j.id===id&&j.paused)
+    if(!job)return 'Check the spray mark'
+    if(!this.count)this.resize(1)
+    job.paused=false
+    this.waiting=true
+    return 'Installation queued'
   }
   cancelSpray(id:number){
-    const index=this.sprayJobs.findIndex(j=>j.id===id)
-    if(index<0)return
-    const [job]=this.sprayJobs.splice(index,1)
+    const job=this.sprayJobs.find(j=>j.id===id)
+    if(!job||job.paused)return
+    // A fitted box or an erased line cannot be reconstructed from loose paint.
+    // Keep the entire linked installation together until explicitly resumed.
+    if(job.ends){
+      if(this.actors[job.owner]?.spray===job)this.release(job.owner)
+      job.owner=-1
+      job.paused=true
+      return
+    }
+    this.detach(job)
     returnSprayLine(job,this.work)
-    if(this.actors[job.owner].spray===job)this.release(job.owner)
-    this.markRevision=-1
+  }
+  private completeSpray(job:SprayJob){
+    const w=this.work
+    this.detach(job)
+    w.clearSprayRun(job.id)
+    for(const b of job.ends??[])if(b?.run)w.clearSprayRun(b.run)
+    if(!job.ends&&job.points.length>=4){
+      this.finishedLines.push({...job,owner:-1})
+      if(this.finishedLines.length>32)this.finishedLines.shift()
+    }
+    w.report('A'+(job.owner+1)+' · '+(job.stamp?'Box bedded and level':job.ends?'Box and PVC installed':'Spray line complete'))
   }
   status(){
     return this.actors.slice(0,this.count).map(({motion:m,label,point,blocked,spray},id)=>({
       id,point,label,blocked,spray:spray?.id,action:m?.pose.action,tool:m?.pose.tool,phase:m?.pose.phase,
-      progress:spray?2*spray.cursor/spray.points.length:point<0?0:this.work.progress(point)/9
+      progress:spray?this.sprayProgress(spray):point<0?0:this.work.progress(point)/9
     }))
   }
   get hammering(){return this.actors.some(a=>a.motor>0)}
@@ -154,14 +213,37 @@ export class CrewOrders {
     return ''
   }
   update(dt:number){
+    const released=this.work.releasedSprays()
+    if(this.autoSpray&&released&&this.count)for(const run of released){
+      if(!this.sprayJobs.some(j=>related(j,run)))this.work.report(this.delegate(run))
+    }
+    if(this.waiting){
+      for(let id=0;id<this.count;id++)if(!this.loadFor(id)){
+        const job=this.sprayJobs.find(j=>j.owner<0&&!j.paused)
+        if(!job)break
+        job.owner=id
+      }
+      this.waiting=this.sprayJobs.some(j=>j.owner<0&&!j.paused)
+    }
     for(let id=0;id<this.count;id++)this.tick(id,dt)
   }
+  sprayProgress(j:SprayJob){
+    const line=2*j.cursor/j.points.length
+    if(!j.ends)return line
+    let box=0,n=0
+    for(const mark of j.ends)if(mark){
+      n++
+      const b=this.work.boxes.items.find(a=>a.id===mark.id)
+      if(b)box+=b.levelled!==false?1:.4+.4*(b.mortar??0)
+    }
+    const fitted=box/Math.max(1,n)
+    return j.stamp?fitted:line*.38+fitted*.37+(j.pipeId?.21:j.bent?.13:j.cut?.07:0)
+  }
   private tickSpray(job:SprayJob,a:Worker,dt:number){
-    const w=this.work,{crew}=w.world,id=job.owner
+    const w=this.work,{crew,station}=w.world,id=job.owner
     a.point=-1;a.spray=job
-    if(id===this.supplier)this.supplier=-1
     if(a.stalled){
-      if(currentSprayHit(a.stalled))return
+      if(currentSprayHit(a.stalled,.038))return
       a.stalled=undefined;a.misses=0
     }
     const block=(reason:string)=>{
@@ -172,39 +254,69 @@ export class CrewOrders {
     if(!a.motion){
       const wall=w.world.walls.find(v=>v.spec.id===job.wall)
       if(!wall){this.cancelSpray(job.id);return}
-      const hit=nextSprayHit(job,wall)
-      if(typeof hit==='string'){block(hit);return}
-      if(!hit){
-        if(job.cursor*2===job.points.length){
-          w.clearSprayRun(job.id);this.cancelSpray(job.id)
-          w.report('Apprentice '+(id+1)+' · Spray line complete')
-        }else a.label='Checking spray line'
-        return
+      const step=nextInstallation(w,wall,job)
+      if('blocked' in step){block(step.blocked);return}
+      if('done' in step){this.completeSpray(job);return}
+      if('wait' in step){a.label=step.wait;return}
+      const {stage,hit,box}=step
+      const supply=(stage===3||stage===8)&&station.needsMix
+      if(!supply&&this.supplier===id)this.supplier=-1
+      if(supply){
+        if(this.supplier>=0&&this.supplier!==id){
+          crew.direct(id,null);a.label='Waiting for mortar';return
+        }
+        this.supplier=id
+        const pose=station.supplyPose()
+        a.motion={i:-1,stage:-1,pose,duration:pose.tool==='shovel'?1.42:1.04,elapsed:0,applied:false}
+      }else{
+        const angle=w.boxes.items.find(b=>b.id===box?.id)?.angle??0
+        const pose=stage<2?sprayPose(hit):installPose(job,step,stage===7?'pvc':steps[stage][0],actions[stage],angle)
+        a.motion={i:-1,stage,pose,hit,task:step,duration:times[stage],elapsed:0,applied:false}
       }
-      a.motion={i:-1,stage:1,pose:sprayPose(hit),hit,duration:times[1],elapsed:0,applied:false}
     }
-    const m=a.motion,hit=m.hit!,pose=m.pose
+    const m=a.motion,{pose,stage,hit,task}=m
+    const hammer=stage===1||stage===0
     if(!m.applied){
-      if(!currentSprayHit(hit)){a.motion=undefined;return}
-      const obstacle=sprayBlocked(w,hit)
-      if(obstacle){block(obstacle);return}
+      if(stage<0&&(!station.needsMix||pose.action!==station.supplyPose().action)){a.motion=undefined;return}
+      if(hit&&hammer){
+        if(!currentSprayHit(hit,stage===0?.038:.0315)){a.motion=undefined;return}
+        const obstacle=sprayBlocked(w,hit,job)
+        if(obstacle){block(obstacle);return}
+      }
     }
+    const label=stage<0?supplyNames[pose.action]:stage===1?'Chisel spray line':steps[stage][1]
     a.blocked=''
     if(!crew.direct(id,pose)){
       const status=crew.status(id)
-      a.label=status+' · Spray line'
+      a.label=status+' · '+label
       if(status==='Path blocked'||status==='Off duty')a.blocked=status
       return
     }
-    a.label='Chisel spray line';a.motor=.17
-    if(m.elapsed===0&&!hit.render)hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))
+    a.label=label
+    if(pose.action==='mix')return
+    if(hammer&&hit){
+      a.motor=.17
+      if(m.elapsed===0&&!hit.render)hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))
+    }
     const release=pose.phase>=.70
     m.elapsed+=dt
     pose.phase=Math.min(release?1:.70,m.elapsed/m.duration)
-    if(!m.applied&&pose.phase>=.70){
+    if(pose.tool==='trowel'&&!release&&pose.phase===.70)return
+    if(stage===4&&task?.box?.id&&pose.phase>=.17){
+      const boxId=task.box.id
+      m.applied=w.boxes.levelCrew(boxId,dt)
+      pose.angle=w.boxes.items.find(b=>b.id===boxId)?.angle??0
+    }else if(!m.applied&&pose.phase>=.70){
       m.applied=true
-      if(w.cut(hit,true)){w.fx('crewCrumble');a.misses=0}
-      else if((a.misses=(a.misses??0)+1)>=15){a.stalled=hit;block('Clear the tight spot');return}
+      if(stage<0){
+        if(station.supplyAct(pose.action))w.fx(pose.tool)
+      }else if(hammer&&hit){
+        if(w.cut(hit,true)){w.fx('crewCrumble');a.misses=0}
+        else if((a.misses=(a.misses??0)+1)>=15){a.stalled=hit;block('Clear the tight spot');return}
+      }else if(task){
+        const reason=applyInstallation(w,job,task,()=>crew.tipWorld(id,new Vector3()))
+        if(reason){block(reason);return}
+      }
     }
     if(pose.phase===1)a.motion=undefined
   }
@@ -215,7 +327,7 @@ export class CrewOrders {
     // after the spray queue without altering its owner or completed work.
     const spray=a.spray??this.sprayJobs.find(job=>job.owner===id)
     if(spray&&(!a.motion||a.spray||!a.motion.elapsed&&!a.motion.applied)){
-      if(!a.spray)a.motion=undefined
+      if(!a.spray){a.motion=undefined;if(this.supplier===id)this.supplier=-1}
       this.tickSpray(spray,a,dt)
       return
     }
@@ -227,7 +339,7 @@ export class CrewOrders {
     }
     const stage=Math.floor(w.progress(i))
     if(w.applying(i)&&!a.motion){a.label='Mortar settling';return}
-    const supply=(stage===3||stage===8)&&station.servings===0&&!w.applying(i)
+    const supply=(stage===3||stage===8)&&(station.needsMix??station.servings===0)&&!w.applying(i)
     if(!supply&&this.supplier===id)this.supplier=-1
     a.blocked=''
     if(!a.motion){

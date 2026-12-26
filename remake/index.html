@@ -84,7 +84,11 @@
     </button>
   </nav>
   <div id="dispatch">
-    <button id="assignSpray" hidden title="Send a worker to chisel your latest spray line (K)" aria-label="Assign spray line to an apprentice">
+    <button id="paintMode" hidden title="Switch between a free line, a single box and a double box (N)">
+      <svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM7 7h10v10H7zM3 12h4m10 0h4"/></svg>
+      <span id="paintLabel">Mark box</span><kbd>N</kbd>
+    </button>
+    <button id="assignSpray" hidden title="Assign the latest box or line, including connected marks (K)" aria-label="Assign spray marks to an apprentice">
       <svg viewBox="0 0 24 24"><path d="M4 20 14 10m-3-3 6 6 4-4-6-6h-5l-4 4z"/></svg>Assign spray<kbd>K</kbd>
     </button>
     <button id="observe" hidden>Pick up tools</button>

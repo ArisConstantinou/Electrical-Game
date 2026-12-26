@@ -8,6 +8,7 @@ import {HammerContact} from './contact'
 import {Fixings} from './fixings'
 import {FreePVC} from './free-pvc'
 import {FreeBoxes} from './free-boxes'
+import {BoxPreview} from './box-preview'
 import {SprayPaint,type Stroke} from './spray'
 import { pipeZ, route, surveyGrid, readSurvey, distanceToRun, supportSpans } from './route'
 export const tools=[
@@ -69,6 +70,9 @@ export class Work{
   get marks(){return this.markings.root}
   get paint():Stroke[]{return this.markings.paint}
   get markRevision(){return this.markings.revision}
+  sprayMode:0|1|2=0
+  private sprayOutline=new BoxPreview()
+  releasedSprays(){return this.markings.takeReleased()}
   reserveSprayRun(id:number){this.markings.reserve(id)}
   clearSprayRun(id:number){this.markings.clearRun(id)}
   private opening:ReturnType<typeof sampleOpening>[]=[]
@@ -148,6 +152,7 @@ export class Work{
       if(j.secured&&this.dabs(i).length!==3)j.pipe=j.secured=false
     })
     this.markings.restore(strokes,this.world.walls)
+    this.sprayMode=0;this.sprayOutline.update(null,1,false)
     this.advance();this.drawGuide()
   }
   inspect(i:number){
@@ -199,7 +204,7 @@ export class Work{
   }
   private crewPours=new Set<number>()
   get casting(){return this.pouring>=0}
-  get settling(){return this.casting||this.crewPours.size>0}
+  get settling(){return this.casting||this.crewPours.size>0||this.boxes.settling||this.pvc.settling}
   applying(i:number){return this.pouring===i||this.crewPours.has(i)}
   openingTarget(i:number){return this.opening[i].next}
   private pour(i:number,hit:Aim,cast:number,source?:()=>T.Vector3){
@@ -241,6 +246,7 @@ export class Work{
       this.flick=t>.56?-1:this.toss&&t>=.145?.145:t
     }
     this.throws.tick(dt)
+    this.boxes.tickCrew(dt)
     this.washDelay-=dt
     for(const [i,bed] of this.beds){
       const j=this.jobs[i]
@@ -312,7 +318,7 @@ export class Work{
     this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.24;this.fx('equip')
     if(tool!=='tape'){this.tape=null;this.measured='';while(this.ruler.children.length)disposeGroup(this.ruler.children[0])}
   }
-  cancel(){this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
+  cancel(){this.sprayOutline.update(null,1,false);this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
   addMark(stroke:Stroke){
     const wall=this.world.walls.find(w=>w.spec.id===stroke.id)
     if(wall)this.markings.add(stroke,wall)
@@ -451,6 +457,10 @@ export class Work{
     if(t==='trowel'&&down&&!this.atStation&&!this.casting)this.charge=clamp(this.held/1.12,0,1)
     const cast=this.charge
     const stationRelease=released&&this.atStation
+    if(t==='spray'&&this.sprayMode){
+      const target=this.reach?null:this.contact
+      this.sprayOutline.update(target,this.sprayMode,!!target&&!this.boxes.near(target,.04))
+    }
     if(t==='spray'&&(pressed||!down||!this.contact||this.reach))this.markings.end()
     if(released)this.cancel()
     if(stationRelease)return
@@ -505,6 +515,16 @@ export class Work{
       return
     }
     if(t==='spray'){
+      if(this.sprayMode){
+        if(!pressed)return
+        const gang=this.sprayMode
+        if(this.boxes.near(hit,.04)){this.report('A box is already here');return}
+        if(!this.markings.stamp(hit,gang,this.spray)){this.report('Keep the box inside the wall');return}
+        this.report(gang+'G marked · Draw a line to the box')
+        this.sprayMode=0;this.sprayOutline.update(null,1,false)
+        this.holdStopped=down&&!released
+        return
+      }
       this.mark(hit)
       if(j)j.marked=true
       this.repeat=.024;return

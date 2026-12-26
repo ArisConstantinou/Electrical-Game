@@ -23,6 +23,7 @@ function nodes(root:T.Object3D){
 }
 class Prop{
   private source:Template
+  private powder?:T.MeshStandardMaterial
   private nodes:T.Object3D[]
   root:T.Group
   end=new V()
@@ -36,9 +37,17 @@ class Prop{
     this.root=source.tool.root.clone()
     this.root.name='Apprentice / '+id
     this.nodes=nodes(this.root)
+    if(id==='shovel'){
+      const load=this.root.getObjectByName('Sand · loose grains') as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
+      this.powder=load.material=load.material.clone()
+    }
   }
   animate(p:CrewPose,pressure:number,time:number){
     const t=p.phase,{tool,nodes}=this.source
+    const cement=p.action==='cement'||p.action==='tipCement'
+    const tipping=p.action==='empty'||p.action==='tipCement'
+    const digging=p.action==='scoop'||p.action==='cement'
+    this.powder?.color.setHex(cement?0xb8bec3:0xffddaa)
     const toss=p.action==='bed'||p.action==='secure'
     const install=p.action==='fit'||p.action==='seat'
     tool.action({
@@ -46,10 +55,10 @@ class Prop{
       distance:Math.hypot(p.target.x-p.x,p.target.z-p.z),grounded:true,tilt:0,
       roll:this.id==='hammer'?p.angle:0,level:p.angle*(1-pressure),
       gang:p.gang,placed:false,charge:pressure,bladeWidth:.05,
-      loaded:toss?t<.7:p.action==='refill'&&t>=.7,
+      loaded:toss||p.action==='refill'?t<.7:p.action==='collect'&&t>=.7,
       flick:toss?Math.max(-1,(t-.7)*1.12+.145):-1,
-      sand:p.action==='empty',dig:p.action==='scoop'?smooth(t,.40,.96):0,
-      tipOut:p.action==='empty'?smooth(t,.42,.98):0
+      sand:tipping,dig:digging?smooth(t,.40,.96):0,
+      tipOut:tipping?smooth(t,.42,.98):0
     },pressure)
     this.root.visible=tool.root.visible&&(!install||t<.70)
     for(let i=0;i<nodes.length;i++){
@@ -62,6 +71,7 @@ class Prop{
   }
   dispose(){
     this.root.removeFromParent()
+    this.powder?.dispose()
     if(--this.source.users===0){
       release(this.source.tool.root)
       templates.delete(this.id)
@@ -312,12 +322,61 @@ class Reach{
   }
 }
 
+// A short stream from the held tip to the real mouth of the mixer or
+// pail. Reuse one draw call for water, dry ingredients and wet mortar.
+class BatchStream{
+  readonly mesh=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,7,1,true),new T.MeshStandardMaterial(),10)
+  private start=new V()
+  private end=new V()
+  private before=new V()
+  private at=new V()
+  private direction=new V()
+  private matrix=new T.Matrix4()
+  private rotation=new Q()
+  private scale=new V()
+  constructor(model:T.Object3D){
+    this.mesh.name='Mixer · material transfer'
+    this.mesh.frustumCulled=false
+    this.mesh.raycast=()=>{}
+    this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    model.add(this.mesh)
+  }
+  show(root:T.Group,tip:T.Vector3,p:CrewPose,inv:T.Matrix4,face:T.Quaternion,time:number){
+    const water=p.action==='water',wet=p.action==='refill'
+    const mat=this.mesh.material
+    mat.color.setHex(water?0x9ed4ee:wet?0x99978c:p.action==='tipCement'?0xc5c1b9:0xe9be7e)
+    mat.roughness=water?.16:wet?.53:.97
+    this.mesh.visible=true
+    root.localToWorld(this.start.copy(tip)).applyMatrix4(inv)
+    this.end.copy(p.target).applyMatrix4(inv)
+    this.end.add(this.direction.set(0,wet?-.078:-.092,wet?0:-.103).applyQuaternion(face))
+    this.before.copy(this.start)
+    for(let i=0;i<10;i++){
+      const u=(i+1)/10
+      this.at.lerpVectors(this.start,this.end,u)
+      this.at.y+=(water?.032:.067)*u*(1-u)*4
+      const length=this.direction.subVectors(this.at,this.before).length()
+      if(length>0)this.rotation.setFromUnitVectors(up,this.direction.normalize())
+      const radius=(water?.006:wet?.018:.025)*(1-.24*u+.086*sin(time*31-13*u))
+      this.matrix.compose(this.before.lerp(this.at,.5),this.rotation,this.scale.set(radius,length+.002,radius))
+      this.mesh.setMatrixAt(i,this.matrix)
+      this.before.copy(this.at)
+    }
+    this.mesh.instanceMatrix.needsUpdate=true
+  }
+  dispose(){
+    this.mesh.removeFromParent()
+    release(this.mesh)
+  }
+}
+
 export class CrewHands{
   private right:Reach
   private left:Reach
   private props=new Map<string,Prop>()
   private active?:Prop
   private flex?:HammerLead
+  private flow?:BatchStream
   private run?:{path:T.Vector3[],group:T.Group}
   private inv=new T.Matrix4()
   private basis=new Q()
@@ -335,8 +394,9 @@ export class CrewHands{
     this.flex=new HammerLead(model)
   }
   get hammer(){return this.props.get('hammer')?.root}
-  update(dt:number,p:CrewPose|null){
+  update(dt:number,p:CrewPose|null,carrying=false){
     this.time+=dt
+    if(this.flow)this.flow.mesh.visible=false
     if(this.run&&(p?.action!=='seat'||this.run.path!==p.pipe)){
       this.run.group.removeFromParent();release(this.run.group);this.run=undefined
     }
@@ -361,11 +421,21 @@ export class CrewHands{
     const touch=smooth(t,.41,.69)-smooth(t,.75,.98)
     const tool=item.animate(p,beat,this.time)
     root.position.copy(p.target).applyMatrix4(this.inv)
+    if(carrying){
+      // Hold the loaded tool relative to the walking body, never to the
+      // destination on the other side of the station.
+      this.face.identity()
+      if(p.tool==='shovel')root.position.set(-.04,height-.39,-1.06)
+      else root.position.set(.19,height-.28,-.48)
+    }
     const dy=root.position.y-height,low=clamp((-dy-.075)*4,0,1)
     let x=0,y=0,z=.012,pitch=0,yaw=0,roll=0,r=0,l=0
     this.lift=Math.min(1,this.lift+dt*(p.tool==='hammer'?8.5:4.5))
     const carry=1-smooth(this.lift,0,1)
-    switch(p.action){
+    switch(carrying?'carry':p.action){
+      case 'carry':
+        yaw=.19;pitch=p.tool==='shovel'?-.095:-.02
+        break
       case 'chisel':
         // Incline the long housing around the planted cutting edge. The
         // small percussion stroke is independent of the shoulder motion.
@@ -415,14 +485,18 @@ export class CrewHands{
         x=.04;y=.02+.034*beat+.07*low;z=.15-.077*beat
         pitch=clamp(dy*.62,-.52,.46);yaw=.156
         break
-      case 'refill':
-        z=.09-.076*beat;y=.12*(1-beat);yaw=.29;pitch=-.29
+      case 'collect':
+        // Dip the point below the wet surface, lifting the handle clear of the lip.
+        z=.234*(1-beat)-.053*beat;y=.355*(1-beat)-.05*beat;yaw=.18;pitch=-.42-.33*beat
         break
-      case 'scoop':case 'empty':{
-        const pour=p.action==='empty'?beat:0
+      case 'refill':
+        z=.09-.076*beat;y=.18-.12*beat;yaw=.23;pitch=-.26;roll=-1.24*beat
+        break
+      case 'scoop':case 'cement':case 'empty':case 'tipCement':{
+        const pour=p.action==='empty'||p.action==='tipCement'?beat:0
         yaw=.24;pitch=clamp((dy+.14)*.91,-.9,.61)
         roll=-.72*pour;y=.113*(1-beat);z=.114-.105*beat
-        if(p.action==='empty')z-=.056*(1-beat)
+        if(p.action==='empty'||p.action==='tipCement')z-=.056*(1-beat)
         break
       }
     }
@@ -438,6 +512,11 @@ export class CrewHands{
     this.right.pose(root,tool.right,r,p.tool,beat)
     if(tool.left)this.left.pose(root,tool.left,l,p.tool,beat)
     else this.left.relax(dt)
+    if(!carrying&&((p.action==='water'&&t>.24&&t<.77)||
+        (['empty','tipCement','refill'].includes(p.action)&&t>.56&&t<.74))){
+      this.flow??=new BatchStream(this.model)
+      this.flow.show(root,item.end,p,this.inv,this.face,this.time)
+    }
     if(p.tool==='hammer'){
       this.flex??=new HammerLead(this.model)
       if(!this.flex.root.parent)this.model.add(this.flex.root)
@@ -452,6 +531,7 @@ export class CrewHands{
     this.active=undefined
     for(const item of this.props.values())item.dispose()
     this.props.clear()
+    this.flow?.dispose();this.flow=undefined
     if(this.run){this.run.group.removeFromParent();release(this.run.group);this.run=undefined}
     if(this.flex){this.flex.root.removeFromParent();release(this.flex.root);this.flex=undefined}
   }

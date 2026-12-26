@@ -2,7 +2,7 @@ import * as T from 'three'
 import type {Aim,Wall} from './world'
 
 // Old shifts saved only the location and the colour of each dab.
-export type Stroke={id:number,x:number,y:number,z:number,r:number,color:number,run?:number,back?:boolean}
+export type Stroke={id:number,x:number,y:number,z:number,r:number,color:number,run?:number,back?:boolean,gang?:1|2}
 type Dab=Stroke & {run:number,back:boolean}
 export const sprayCapacity=2048
 const lift=.003
@@ -19,13 +19,49 @@ export class SprayPaint {
   private matrix=new T.Matrix4()
   private color=new T.Color()
 
-  end(){this.last=undefined}
+  private released:number[]=[]
+  takeReleased(){
+    if(!this.released.length)return
+    return this.released.splice(0)
+  }
+  end(){
+    if(this.last)this.released.push(this.last.run)
+    this.last=undefined
+  }
+  stamp(hit:Aim,gang:1|2,color:number){
+    const {wall,back,local:{x,y}}=hit,half=gang===1?.037:.072
+    const {width,height,id}=wall.spec
+    if(Math.abs(x)+half+.004>width/2||y<.042||y>height-.042)return false
+    this.end()
+    const run=this.next++
+    this.reserve(run)
+    // Fluorescent paint keeps the narrow stencil legible on sunlit clay.
+    const ink=color===0xf75722?0xffbe15:color===0x008cd7?0x00c5ff:color
+    const dot=(u:number,v:number,center=false)=>{
+      const d=wall.body.contactDepth(u,v,back)
+      const plaster=back?0:wall.frontAt?.(u,v)??0
+      const z=plaster>0?plaster:back?d-wall.spec.depth:-d
+      if(!Number.isFinite(z))return
+      this.append({id,x:u,y:v,z:z+(back?-lift:lift),r:center?.008:.006,color:ink,run,back,...(center?{gang}:{})},wall)
+    }
+    const before=this.paint.length,revision=this.revision
+    dot(x,y,true)
+    if(this.revision===revision&&this.paint.length===before)return false
+    const nx=Math.ceil(half*2/.0045),ny=17
+    for(const side of [-1,1]){
+      for(let i=0;i<=nx;i++)dot(x+(2*i/nx-1)*half,y+side*.037)
+      for(let j=1;j<ny;j++)dot(x+side*half,y+(2*j/ny-1)*.037)
+    }
+    this.released.push(run)
+    return true
+  }
   reserve(run:number){
     if(Number.isSafeInteger(run)&&run>=this.next)this.next=run+1
     if(this.last?.run===run)this.end()
   }
   restore(strokes:Stroke[],walls:Wall[]){
     this.end()
+    this.released=[]
     if(this.paint.length)this.revision++
     this.paint=[]
     if(this.mesh){this.mesh.count=0;this.mesh.visible=false}
@@ -47,7 +83,7 @@ export class SprayPaint {
       run=prev&&prev.id===id&&prev.color===color&&prev.back===back&&Math.hypot(x-prev.x,y-prev.y)<.025?prev.run:this.next
     }
     this.reserve(run)
-    this.append({id,x,y,z,r,color,run,back},wall)
+    this.append({id,x,y,z,r,color,run,back,...(stroke.gang?{gang:stroke.gang}:{})},wall)
   }
   mark(hit:Aim,color:number){
     const {wall,local:p,back}=hit,id=wall.spec.id,prev=this.last

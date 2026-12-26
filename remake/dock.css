@@ -115,3 +115,17 @@
   .onsite.open #scene {visibility:hidden}
   .onsite.open #panel {width:100%;grid-area:1/1}
 }
+
+#hud #paintMode {background:#294239;border-color:#789886;flex:none}
+#hud #paintMode[aria-pressed=true] {background:#ffdb43;color:#172a27;border-color:#ffdb43}
+#paintMode[aria-pressed=true] kbd {color:#172a27;border-color:#172a2766}
+#panel .crewStaff label.autoAssign {margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+#panel #autoSpray {width:19px;height:19px}
+@media (max-width:900px),(any-pointer:coarse){
+  #hud #paintMode svg {display:none}
+  #hud #dispatch button {white-space:normal;flex-shrink:1;min-width:0}
+  #hud #dispatch:has(>button:not([hidden])) #message {display:none}
+}
+@media (max-width:410px) {
+  #hud #dispatch button {font-size:11px;padding:4px}
+}

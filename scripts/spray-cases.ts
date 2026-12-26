@@ -41,6 +41,8 @@ function sprayCase(back:boolean,route:XY[]){
     camera:new T.PerspectiveCamera(),ray:new T.Raycaster(),coat:{chip:()=>false}}
   const work=new Work(world as unknown as World,()=>{},()=>{})
   const team=new CrewOrders(work)
+  // These cases explicitly exercise manual delegation and recall.
+  team.autoSpray=false
   function tick(n=1){
     for(let i=0;i<n;i++){work.update(.05,false,false,false);team.update(.05)}
   }

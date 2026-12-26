@@ -7,10 +7,13 @@ import {covers,inThroat,lead,ports,type Box,type Links,type Port} from './ports'
 import type {Aim,Wall} from './world'
 import type {Work} from './work'
 import {occupiedByFixture} from './house/renovation'
+import {crewTrace} from './crew-pipe'
+import {pipeBed} from './mortar'
+import {Film} from './slurry'
 
-type Pipe={wall:Wall,back:boolean,path:T.Vector3[],group:T.Group,length:number,age:number,links:Links}
+type Pipe={id:number,wall:Wall,back:boolean,path:T.Vector3[],group:T.Group,length:number,age:number,links:Links,crew:boolean,secured:boolean,beds?:Film[]}
 type End={wall:Wall,back:boolean,point:T.Vector3,box?:Box}
-export type SavedPVC={id:number,back:boolean,xy:number[],links?:Links}
+export type SavedPVC={id:number,back:boolean,xy:number[],links?:Links,pipeId?:number,crew?:boolean,secured?:boolean}
 function dispose(obj:T.Object3D){
   obj.removeFromParent()
   obj.traverse(c=>{
@@ -22,6 +25,7 @@ function dispose(obj:T.Object3D){
 }
 const invert=(wall:Wall,back:boolean)=>back?-wall.spec.depth-pipeZ:pipeZ
 const pointOf=(p:T.Vector3)=>[p.x,p.y]
+const supportCount=(pipe:Pipe)=>Math.max(1,Math.min(3,Math.ceil(pipe.length/.32)))
 const bucket=(u:number,v:number)=>u*512+v
 // Spatial bins avoid testing every sample of an installed pipe during A*.
 function occupied(paths:T.Vector3[][],radius=.012){
@@ -74,6 +78,16 @@ function clips(group:T.Group,wall:Wall,path:T.Vector3[],back:boolean,length:numb
 
 export class FreePVC {
   pipes:Pipe[]=[]
+  private next=1
+  private casts=new Map<Pipe,{films:Film[],pending:number,age:number}>()
+  get settling(){
+    for(const pipe of this.casts.keys())if(!pipe.secured)return true
+    return false
+  }
+  crewApplying(id:number){
+    const pipe=this.pipes.find(p=>p.id===id)
+    return !!pipe&&!pipe.secured&&this.casts.has(pipe)
+  }
   start:End|null=null
   private pin?:T.Mesh
   private warning?:T.Mesh
@@ -81,7 +95,7 @@ export class FreePVC {
   // Only steer the prop. The camera always belongs to the player.
   get seat(){
     const pipe=this.pipes.at(-1)
-    if(!pipe||pipe.age>=1)return undefined
+    if(!pipe||pipe.crew||pipe.age>=1)return undefined
     const p=pipe.path.at(-1)!,a=pipe.path[Math.max(0,pipe.path.length-8)]
     const localX=(pipe.back?-1:1)*(p.x-a.x)
     const roll=Math.atan2(p.y-a.y,localX)
@@ -106,7 +120,22 @@ export class FreePVC {
     this.visible=visible
     if(this.pin)this.pin.visible=visible
     if(this.warning)this.warning.visible=visible
+    for(const [pipe,cast] of this.casts){
+      for(const film of cast.films)film.tick(dt)
+      if(!cast.pending&&cast.films.every(f=>!f.applying&&f.fraction===1))pipe.secured=true
+      cast.age+=dt
+      if(pipe.secured&&cast.age>15)this.casts.delete(pipe)
+    }
+    // Generate at most one mortar surface per frame across the crew,
+    // while the pipe seats and the apprentice reaches for a trowel.
+    // The empty films stay invisible until actual material arrives.
+    let prepare=dt>0
     for(const pipe of this.pipes){
+      if(prepare&&pipe.crew&&!pipe.secured&&!this.casts.has(pipe)&&
+        (pipe.beds?.length??0)<supportCount(pipe)){
+        this.beds(pipe,false,1)
+        prepare=false
+      }
       if(pipe.age>=1)continue
       pipe.age=Math.min(1,pipe.age+dt/.31)
       const t=pipe.age
@@ -180,16 +209,87 @@ export class FreePVC {
       return depth
     }
   }
-  private add(wall:Wall,back:boolean,path:T.Vector3[],animate:boolean,links:Links){
+  private add(wall:Wall,back:boolean,path:T.Vector3[],animate:boolean,links:Links,prior?:{pipeId?:number,crew?:boolean,secured?:boolean}){
     const group=loosePipe(path,back)
     const length=path.reduce((sum,p,i)=>i?sum+p.distanceTo(path[i-1]):0,0)
     clips(group,wall,path,back,length)
     wall.objects.add(group)
-    this.pipes.push({wall,back,path,group,length,age:animate?0:1,links})
+    const preferred=prior?.pipeId
+    const id=preferred&&Number.isSafeInteger(preferred)&&preferred>0&&!this.pipes.some(p=>p.id===preferred)?preferred:this.next
+    this.next=Math.max(this.next,id+1)
+    const pipe={id,wall,back,path,group,length,age:animate?0:1,links,crew:!!prior?.crew,secured:!!prior?.secured}
+    this.pipes.push(pipe)
+    if(pipe.secured)this.beds(pipe,true)
     this.contacts(wall)
-    if(animate)this.tick(0,true)
+    if(animate)this.tick(0,this.visible)
     wall.root.updateMatrixWorld(true)
     return length
+  }
+  // Work on an independent trace so a second operator cannot move or
+  // consume the player's live endpoint selection.
+  seatCrew(wall:Wall,back:boolean,points:number[],startBox?:number,endBox?:number):
+    {error:string,problem?:XY,pipe?:Pipe}{
+    const find=(id?:number)=>this.work.boxes.items.find(b=>b.id===id&&b.wall===wall&&b.back===back)
+    const first=find(startBox),last=find(endBox)
+    if(startBox!==undefined&&!first||endBox!==undefined&&!last)return {error:'Restore the box at the end of the chase'}
+    const result=crewTrace(wall,back,points,first,last,id=>this.used(id),open=>this.reader(wall,back,open))
+    if(result.error)return {error:result.error,problem:result.problem}
+    this.add(wall,back,result.path,true,result.links,{crew:true})
+    const pipe=this.pipes.at(-1)!
+    this.work.boxes.refresh(new Set(pipe.links.flatMap(link=>link?[link.box]:[])))
+    return {error:'',pipe}
+  }
+  // Measure saddles in the pipe's tangent frame, including on the rear
+  // wall. Each cast fills the actual air space above the recessed tube.
+  private beds(pipe:Pipe,filled:boolean,budget=Infinity){
+    const {path,wall,back,group,length}=pipe
+    const count=supportCount(pipe),films=filled?[]:(pipe.beds??=[])
+    const limit=Math.min(count,films.length+budget)
+    const side=back?-1:1
+    let k=1,travel=path[1].distanceTo(path[0])
+    for(let i=films.length;i<limit;i++){
+      const target=(i+.5)*length/count
+      while(k<path.length-2&&travel<target){
+        ++k;travel+=path[k-1].distanceTo(path[k])
+      }
+      const p=path[k],axis=path[k+1].clone().sub(path[k-1]).normalize()
+      const nx=axis.y*side,ny=-axis.x*side
+      const read=(x:number,y:number)=>wall.body.contactDepth(p.x+nx*x+axis.x*y,p.y+ny*x+axis.y*y,back)
+      const width=(sign:number)=>{
+        for(let r=.015;r<=.06;r+=.002)if(read(sign*r,0)<.022)return r+.003
+        return .06
+      }
+      const mesh=pipeBed(width(-1),width(1),wall.spec.id*31+k)
+      mesh.position.set(p.x,p.y,back?-wall.spec.depth:0)
+      mesh.rotation.set(0,back?Math.PI:0,-Math.atan2(axis.x*side,axis.y),'YXZ')
+      group.add(mesh)
+      if(!filled)films.push(new Film(mesh,(x,y)=>Math.abs(x)<=pipeRadius?
+        -pipeZ-Math.sqrt(pipeRadius**2-x*x):Math.min(.026,read(x,y))))
+    }
+    group.updateMatrixWorld(true)
+    return films
+  }
+  secureCrew(id:number,from:T.Vector3){
+    const pipe=this.pipes.find(p=>p.id===id)
+    const {station}=this.work.world
+    if(!pipe||pipe.secured||pipe.age<1||this.casts.has(pipe)||
+      station.servings<=(this.work.casting&&this.work.loaded?1:0))return false
+    const films=this.beds(pipe,false),cast={films,pending:films.length,age:0}
+    pipe.beds=undefined
+    this.casts.set(pipe,cast)
+    const normal=new T.Vector3(0,0,pipe.back?-1:1).transformDirection(pipe.wall.root.matrixWorld)
+    station.servings--
+    for(const [i,film] of films.entries()){
+      const point=film.aim(0,0),to=film.mesh.localToWorld(point.clone())
+      this.work.throws.launch(from.clone(),to,1,i*.04,()=>{
+        if(!this.casts.has(pipe))return
+        this.work.fx('trowel')
+        this.work.throws.splash(to,normal,5,1)
+        film.deposit(point.x,point.y,1,1,0)
+        cast.pending--
+      })
+    }
+    return true
   }
   used(id:number){
     return this.pipes.flatMap(p=>p.links.flatMap(link=>link?.box===id?[link.port]:[]))
@@ -272,6 +372,7 @@ export class FreePVC {
     const punched:string[]=[]
     const ends=this.endsAt(b)
     for(const {pipe,side} of ends){
+      if(this.crewApplying(pipe.id))return {error:'Wait for the conduit mortar to settle',count:0}
       const old=side?pipe.path.slice().reverse():pipe.path
       const read=this.reader(wall,back,[],pipe,b,changes.map(c=>c.path))
       const farLink=pipe.links[side?0:1]
@@ -308,7 +409,8 @@ export class FreePVC {
       const index=this.pipes.indexOf(pipe)
       this.pipes.splice(index,1)
       dispose(pipe.group)
-      this.add(wall,back,path,false,links)
+      this.casts.delete(pipe)
+      this.add(wall,back,path,false,links,{pipeId:pipe.id,crew:pipe.crew,secured:pipe.secured})
       this.pipes.splice(index,0,this.pipes.pop()!)
     }
     if(this.start&&this.start.wall===wall&&this.start.back===back&&covers(b,this.start.point,.014))this.clearMarkers()
@@ -350,6 +452,8 @@ export class FreePVC {
     if(!hit||hit.distance>1.3)return 'Aim at a fitted pipe in reach'
     const pipe=this.near(hit)
     if(!pipe)return 'Aim at the pipe you want to lift'
+    if(this.crewApplying(pipe.id))return 'Wait for the conduit mortar to settle'
+    this.casts.delete(pipe)
     this.pipes.splice(this.pipes.indexOf(pipe),1)
     dispose(pipe.group)
     this.contacts(pipe.wall)
@@ -369,10 +473,11 @@ export class FreePVC {
     return hint+' · '+Math.max(0,Math.round(d*1000))+' mm'
   }
   save():SavedPVC[]{
-    return this.pipes.map(p=>({id:p.wall.spec.id,back:p.back,xy:p.path.flatMap(pointOf),links:p.links}))
+    return this.pipes.map(p=>({id:p.wall.spec.id,back:p.back,xy:p.path.flatMap(pointOf),links:p.links,pipeId:p.id,crew:p.crew,secured:p.secured}))
   }
   restore(data:SavedPVC[]=[]){
     this.clearMarkers()
+    this.casts.clear();this.next=1
     const changed=new Set(this.pipes.flatMap(p=>p.links.flatMap(l=>l?[l.box]:[])))
     for(const p of this.pipes){
       p.wall.pipeDepth=undefined
@@ -398,7 +503,7 @@ export class FreePVC {
         return true
       })
       if(!valid||obstruction(path,this.reader(wall,item.back,open)))continue
-      this.add(wall,item.back,path,false,links)
+      this.add(wall,item.back,path,false,links,item)
       for(const p of open)changed.add(p.link.box)
     }
     this.work.boxes.refresh(changed)

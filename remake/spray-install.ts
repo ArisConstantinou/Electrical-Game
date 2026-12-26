@@ -1,0 +1,121 @@
+import {Vector3} from 'three'
+import {clamp} from './plan'
+import {crewLead} from './crew-pipe'
+import {depth,nextSprayHit,type SprayJob,type Stamp} from './spray-orders'
+import type {Aim,Wall} from './world'
+import type {Work} from './work'
+import type {CrewPose} from './crew-task'
+
+export type Action={stage:number,hit:Aim,box?:Stamp}
+type Step=Action|{wait:string}|{blocked:string}|{done:true}
+
+export function sampleHit(wall:Wall,back:boolean,x:number,y:number):Aim{
+  const d=depth(wall,x,y,back),z=Number.isFinite(d)?d:0
+  const local=new Vector3(x,y,back?z-wall.spec.depth:-z)
+  return {wall,local,world:wall.root.localToWorld(local.clone()),distance:.87,back,render:!back&&!!wall.frontAt?.(x,y)}
+}
+function toolHit(wall:Wall,back:boolean,x:number,y:number):Aim{
+  const local=new Vector3(x,y,back?-wall.spec.depth:0)
+  return {wall,local,world:wall.root.localToWorld(local.clone()),distance:.43,back}
+}
+
+// Re-evaluate the physical condition after every arm cycle. Progress can
+// change while the player is cutting or an earlier mortar throw is settling.
+export function nextInstallation(w:Work,wall:Wall,j:SprayJob):Step{
+  const {points:p,back,ends}=j
+  if(j.pipeId!==undefined){
+    const pipe=w.pvc.pipes.find(a=>a.id===j.pipeId)
+    if(!pipe){j.pipeId=undefined;return {wait:'Check conduit'}}
+    if(pipe.secured)return {done:true}
+    if(w.pvc.crewApplying(pipe.id)||pipe.age<1)return {wait:'Bedding conduit'}
+    const at=pipe.path[Math.floor(pipe.path.length*.5)]
+    return {stage:8,hit:toolHit(wall,back,at.x,at.y)}
+  }
+  if(!j.stamp&&j.cursor*2<p.length){
+    const hit=nextSprayHit(j,wall)
+    if(typeof hit==='string')return {blocked:hit}
+    if(hit)return {stage:1,hit}
+    if(j.cursor*2<p.length)return {wait:'Checking spray line'}
+  }
+  if(!ends)return {done:true}
+  if(!j.stamp){
+    if(!j.lead){
+      j.lead=ends.flatMap((b,i)=>b?crewLead(wall,back,p,b,!!i,b.id?w.pvc.used(b.id):[]):[])
+      j.leadCursor=0
+    }
+    if((j.leadCursor??0)*2<j.lead.length){
+      const scan={...j,points:j.lead,cursor:j.leadCursor??0}
+      const hit=nextSprayHit(scan,wall)
+      j.leadCursor=scan.cursor
+      if(typeof hit==='string')return {blocked:hit}
+      if(hit)return {stage:1,hit}
+      if(scan.cursor*2<scan.points.length)return {wait:'Checking conduit entry'}
+    }
+  }
+  for(const box of ends){
+    if(!box)continue
+    const {x,y,gang}=box
+    const hit=toolHit(wall,back,x,y)
+    const b=w.boxes.items.find(a=>a.id===box.id&&a.wall===wall&&a.back===back)
+    if(!b){
+      box.id=undefined
+      const fit=w.boxes.inspectCrew(hit,gang)
+      if(fit.problem)return {stage:0,hit:sampleHit(wall,back,fit.problem.x,fit.problem.y),box}
+      if(fit.error)return {blocked:fit.error}
+      return {stage:2,hit,box}
+    }
+    // Existing player-fitted boxes are already seated and accept a lead.
+    if(b.levelled===undefined||b.levelled)continue
+    if(w.boxes.crewApplying(b.id))return {wait:'Mortar settling'}
+    if(b.mortar!==1){
+      const side=((b.mortar??0)<.5?-1:1)*(back?-1:1)
+      return {stage:3,hit:toolHit(wall,back,x+side*(gang===1?.037:.072),y),box}
+    }
+    return {stage:4,hit,box}
+  }
+  if(j.stamp)return {done:true}
+  if(j.repair){
+    const hit=sampleHit(wall,back,j.repair.x,j.repair.y)
+    if(depth(wall,j.repair.x,j.repair.y,back)<.0315)return {stage:1,hit}
+    j.repair=undefined
+  }
+  const stage=!j.cut?5:!j.bent?6:7
+  const i=stage===7?Math.floor(p.length/4)*2:Math.min(12,p.length-2)
+  return {stage,hit:toolHit(wall,back,p[i],p[i+1])}
+}
+
+export function installPose(job:SprayJob,a:Action,tool:string,action:string,angle:number):CrewPose{
+  const {wall,local:p,back}=a.hit
+  const side=back?-1:1
+  const reach=[0,0,.43,.60,.43,.43,.47,.43,.6][a.stage]
+  const lateral=Math.max(0,wall.spec.width/2-.38)
+  const stand=wall.root.localToWorld(new Vector3(clamp(p.x,-lateral,lateral),0,p.z+side*reach))
+  const pose:CrewPose={x:stand.x,z:stand.z,yaw:wall.spec.yaw+(back?Math.PI:0),
+    target:a.hit.world,phase:0,gang:a.box?.gang??1,angle,tool,action}
+  if(a.stage===7){
+    const pipe:Vector3[]=[]
+    for(let i=0;i<job.points.length;i+=2)pipe.push(new Vector3(side*(job.points[i]-p.x),job.points[i+1]-p.y,.01))
+    pose.pipe=pipe
+  }
+  return pose
+}
+
+export function applyInstallation(w:Work,j:SprayJob,a:Action,tip:()=>Vector3){
+  const {hit,box,stage}=a
+  if(stage===2&&box){
+    const result=w.boxes.seatCrew(hit,box.gang)
+    if(result.box){box.id=result.box.id;w.fx('box')}
+    return result.error
+  }
+  if(stage===3&&box?.id)w.boxes.bedCrew(box.id,tip())
+  if(stage===5){j.cut=true;w.fx('cutter')}
+  if(stage===6){j.bent=true;w.fx('spring')}
+  if(stage===7){
+    const result=w.pvc.seatCrew(hit.wall,j.back,j.points,j.ends?.[0]?.id,j.ends?.[1]?.id)
+    if(result.pipe){j.pipeId=result.pipe.id;w.fx('spring')}
+    else if(result.problem&&depth(hit.wall,result.problem.x,result.problem.y,j.back)<.0315)j.repair=result.problem
+    else return result.error
+  }
+  if(stage===8&&j.pipeId)w.pvc.secureCrew(j.pipeId,tip())
+  return ''
+}

@@ -22,6 +22,7 @@ function hoop(kit: SiteKit, mat: Material, center: Point, radius: number, gauge:
 // The wrap includes the side and top panels of the paper sack. The long streaks
 // on the two vessels are drips of old mortar running down from the rolled lip.
 function finish(kind: 'paper'|'drum'|'pail'|'grit') {
+  if(typeof document==='undefined')return new T.Texture()
   const rng = sequence(3247 + kind.charCodeAt(0))
   const canvas = document.createElement('canvas')
   canvas.width = kind === 'grit' ? 256 : 768
@@ -90,7 +91,7 @@ function finish(kind: 'paper'|'drum'|'pail'|'grit') {
 
 // A pressed paper tube with flattened gussets and crimped ends. Top, sides
 // and underside are continuous so the printing follows the folds.
-function sacks() {
+function sacks(grit:T.Texture) {
   const kit = new SiteKit()
   const kraft = kit.material('Folded cement bags',0xffffff,.93)
   kraft.map = finish('paper')
@@ -122,6 +123,25 @@ function sacks() {
   }
   kit.contact(0,0,0,.7,.426)
   kit.flush()
+  // A torn opening on the top bag gives the scoop a real contact surface.
+  const core = new T.Mesh(new T.CircleGeometry(1,36).rotateX(-Math.PI/2),
+    new T.MeshStandardMaterial({color:0xb8bec3,roughness:1,map:grit,bumpMap:grit,bumpScale:.001}))
+  core.name='Open cement sack'
+  core.scale.set(.115,1,.083)
+  core.position.set(-.080,.43,-.02)
+  core.receiveShadow=true
+  const lip=new T.RingGeometry(1,1.22,36,2).rotateX(-Math.PI/2)
+  const pos=lip.attributes.position
+  for(let i=0;i<pos.count;i++){
+    const r=Math.floor(i/37)
+    const crease=Math.sin(6*(i%37)*tau/36)*.006+rng()*.009
+    pos.setXYZ(i,pos.getX(i)*.115,r===2?-.022:r===1?.011+crease:-.002,pos.getZ(i)*.083)
+  }
+  lip.computeVertexNormals()
+  const edge=new T.Mesh(lip,new T.MeshStandardMaterial({color:0xd9c298,roughness:.96,side:T.DoubleSide}))
+  edge.position.copy(core.position)
+  edge.castShadow=edge.receiveShadow=true
+  kit.root.add(core,edge)
   kit.root.name = 'Cement · folded ends'
   kit.root.position.set(-.711,0,2.877)
   return kit.root
@@ -369,8 +389,18 @@ export class Station {
   ]
   running=false
   servings=8
+  // The player's rig listens for changes to loaded. A working apprentice
+  // carries their own powder, so their stroke must not animate the player.
   loaded=false
+  private workerLoad=false
+  private get carrying(){return this.loaded||this.workerLoad}
   private dry=false
+  private cemented=false
+  private collecting=false
+  private mixed=false
+  // The initial practice pail is available for manual work. Apprentice
+  // installations require mortar actually mixed at this station.
+  get needsMix(){return !this.mixed||this.servings<=0}
   private ready=false
   private remaining=0
   private previous=-1
@@ -379,7 +409,7 @@ export class Station {
   private readonly mixer=machine()
   private readonly stock=sand(this.grit)
   private readonly pail=bucket(this.grit)
-  private readonly cement=sacks()
+  private readonly cement=sacks(this.grit)
   private readonly charge=mixture(this.grit)
   private readonly root=new T.Group()
 
@@ -396,24 +426,34 @@ export class Station {
     this.root.updateMatrixWorld(true)
   }
   save(){
-    const {running,loaded,dry,ready,remaining}=this
-    return {running,loaded,dry,ready,remaining}
+    const {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings}=this
+    return {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings}
   }
   restore(s:ReturnType<Station['save']>){
-    this.running=s.running;this.loaded=s.loaded;this.dry=s.dry;this.ready=s.ready;this.remaining=s.remaining
-    if(s.loaded||s.dry||s.running||s.ready)this.stock.dig(.63)
-    if(s.dry)this.charge.fill(-.121,0xe7bd7e)
-    if(s.running||s.ready){
-      this.mixer.on.emissive.setHex(s.running?0x20ac39:0)
+    this.running=!!s.running;this.loaded=!!s.loaded;this.dry=!!s.dry
+    this.ready=!!s.ready;this.remaining=s.remaining
+    this.workerLoad=!!s.workerLoad
+    // Older shifts treated the sand in the drum as premixed dry mortar.
+    this.cemented=s.cemented??this.dry
+    this.collecting=this.ready&&!!s.collecting
+    this.mixed=!!s.mixed
+    this.servings=s.servings??this.servings
+    this.stock.dig(this.carrying||this.dry||this.running||this.ready ? .63 : 0)
+    this.mixer.on.emissive.setHex(this.running?0x20ac39:0)
+    this.charge.fill(-.216,0xaaa79e)
+    if(this.dry)this.charge.fill(this.cemented?-.106:-.121,this.cemented?0xbdb9ad:0xe7bd7e)
+    if(this.running||this.ready){
       this.charge.fill(-.092,0x89765a)
       this.charge.mesh.material.roughness=.54
-      if(s.ready)this.charge.mesh.material.color.copy(wet)
+      if(this.ready)this.charge.mesh.material.color.copy(wet)
     }
     this.update(0)
+    this.root.updateMatrixWorld(true)
   }
 
   reset() {
-    this.running=this.loaded=this.dry=this.ready=false
+    this.running=this.loaded=this.workerLoad=this.dry=this.ready=false
+    this.cemented=this.collecting=this.mixed=false
     this.remaining=0
     this.previous=-1
     this.servings=8
@@ -426,35 +466,47 @@ export class Station {
   }
 
   private nextSupply(){
-    return this.running?'mix':this.ready?'refill':this.dry?'water':this.loaded?'empty':'scoop'
+    if(this.running)return 'mix'
+    if(this.ready)return this.collecting?'refill':'collect'
+    if(this.cemented)return 'water'
+    if(this.dry)return this.carrying?'tipCement':'cement'
+    return this.carrying?'empty':'scoop'
   }
 
   supplyPose():CrewPose {
     const action=this.nextSupply()
-    const digging=action==='scoop',shovel=digging||action==='empty'
-    const tool=shovel?'shovel':action==='refill'?'trowel':'hose'
+    const digging=action==='scoop'||action==='cement'
+    const shovel=digging||action==='empty'||action==='tipCement'
+    const tool=shovel?'shovel':action==='refill'||action==='collect'?'trowel':'hose'
     const outside=this.root.position.x<0
-    const target=digging?this.stock.pickup(outside):this.mixer.drum.localToWorld(new T.Vector3(0,.318,0))
-    // Approach from the open side of the chassis. Stay outside the
-    // pail footprint and give the long handle room to pivot.
-    const x=target.x-(digging&&outside?.28:0)
-    const z=target.z-(shovel?Math.sqrt(1.16**2-(target.x-x)**2):.585)
+    const target=action==='scoop'?this.stock.pickup(outside):
+      action==='cement'?this.cement.localToWorld(new T.Vector3(-.080,.43,-.02)):
+      action==='collect'?this.charge.mesh.localToWorld(new T.Vector3(0,-.052,-.15)):
+      action==='refill'?this.pail.group.localToWorld(new T.Vector3(0,.255,0)):
+      this.mixer.drum.localToWorld(new T.Vector3(0,.318,0))
+    // Offset the feet beyond the west wall when the workbench is outside.
+    const x=target.x-(digging&&outside ? .39 : 0)
+    // The lower sand face needs a shorter stance to keep both wrists on the shaft.
+    const reach=action==='scoop' ? .94 : shovel ? 1.16 : action==='collect' ? .692 : .585
+    const z=target.z-Math.sqrt(reach**2-(target.x-x)**2)
     return {action,tool,x,z,yaw:Math.atan2(x-target.x,z-target.z),target,phase:0,gang:1,angle:0}
   }
 
   supplyAct(action:string):boolean {
-    // Another worker or the player may have advanced the batch while
-    // this worker was walking. The timer alone advances a turning drum.
-    if(this.servings>0||this.running||action!==this.nextSupply())return false
+    // Revalidate the action when the hand reaches its target. The player
+    // may have supplied an ingredient while the apprentice was walking.
+    if(!this.needsMix||this.running||action!==this.nextSupply())return false
     const p=this.supplyPose(),eye=new T.Vector3(p.x,1.56,p.z)
     const ray=new T.Ray(eye,p.target.clone().sub(eye).normalize())
-    // Use the player's reach, occlusion and material transaction. A
-    // message (e.g. aiming at a sack) does not by itself mean success.
-    this.act(p.tool,ray)
+    this.transfer(p.tool,ray,true)
     return this.nextSupply()!==action
   }
 
   act(tool:string,ray:T.Ray):string|null {
+    return this.transfer(tool,ray,false)
+  }
+
+  private transfer(tool:string,ray:T.Ray,crew:boolean):string|null {
     this.raycaster.ray.copy(ray)
     this.raycaster.far=tool==='hose'?4.2:tool==='shovel'?2.15:tool==='trowel'?2.05:1.85
     this.mixer.drum.updateMatrixWorld(true)
@@ -462,7 +514,7 @@ export class Station {
     // A sightline through the empty opening can miss the far inner
     // wall of the drum at the very same reach as the front lip.
     let atMouth=false
-    if(tool==='shovel'&&this.loaded){
+    if(tool==='shovel'&&this.carrying||tool==='trowel'&&this.ready){
       const center=this.mixer.drum.localToWorld(new T.Vector3(0,.318,0))
       const normal=new T.Vector3(0,1,0).transformDirection(this.mixer.drum.matrixWorld)
       const point=ray.intersectPlane(new T.Plane().setFromNormalAndCoplanarPoint(normal,center),new T.Vector3())
@@ -478,7 +530,15 @@ export class Station {
     const machine=!sand&&!sacks&&!pail
     if(this.ready) {
       if(tool!=='trowel'||(!machine&&!pail))return 'Mortar ready · use the trowel at the mixer or pail'
-      if(this.servings>=8)return 'Pail full · use some mortar first'
+      if(this.servings>=8&&this.mixed)return 'Pail full · use some mortar first'
+      if(crew&&!this.collecting){
+        if(!machine)return 'Collect mortar from the drum first'
+        this.collecting=true
+        return 'Loaded · carry wet mortar to the pail'
+      }
+      if(crew&&!pail)return 'Transfer the mortar into the pail'
+      this.collecting=false
+      this.mixed=true
       this.servings=8
       this.ready=false
       this.charge.fill(-.216,0xaaa79e)
@@ -486,29 +546,39 @@ export class Station {
       this.update(0)
       return 'Pail refilled · 8 portions'
     }
-    if(this.dry) {
+    if(this.cemented) {
       if(tool!=='hose'||!machine)return 'Add water · aim the hose at the mixer'
       this.running=true
-      this.dry=false
+      this.cemented=this.dry=false
       this.remaining=duration
       this.mixer.on.emissive.setHex(0x20ac39)
       this.charge.fill(-.092,0x89765a)
       this.charge.mesh.material.roughness=.54
       return 'Water added · mixing for 4 s'
     }
-    if(this.loaded) {
+    if(this.carrying) {
       if(tool!=='shovel'||!machine)return 'Tip the shovel into the mixer'
-      this.loaded=false
+      this.loaded=this.workerLoad=false
+      if(this.dry){
+        this.cemented=true
+        this.charge.fill(-.106,0xbdb9ad)
+        return 'Cement added · use the hose on the mixer'
+      }
       this.dry=true
       this.charge.fill(-.121,0xe7bd7e)
-      return 'Sand added · use the hose on the mixer'
+      return 'Sand added · shovel cement from the open sack'
+    }
+    if(this.dry){
+      if(tool!=='shovel'||!sacks)return 'Scoop cement from the open sack'
+      this.workerLoad=crew;this.loaded=!crew
+      return 'Cement loaded · tip it into the mixer'
     }
     if(sand&&tool==='shovel') {
-      this.loaded=true
+      this.workerLoad=crew;this.loaded=!crew
       this.stock.dig(.63)
       return 'Shovel loaded · tip it into the mixer'
     }
-    return sacks?'Cement already in the drum · shovel in sand':'Use the shovel on the sand pile'
+    return sacks?'Add sand before cement':'Use the shovel on the sand pile'
   }
 
   update(dt:number) {

@@ -99,14 +99,21 @@ const rounded=(a:number,b:number,r:number)=>{
   return min(a,b)-.25*k*k/r
 }
 
-export function bedding(o:Outlet,read:DepthReader){
+export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14']){
   const h=widthOf(o)*500,seed=1337+Math.round(o.x*244+o.y*511+o.wall*917)
+  // The case and knockout labels are in the same local frame, including
+  // when the whole assembly is rotated onto the rear face.
+  const entries=ports.map(key=>({
+    side:key[0]==='L'||key[0]==='R',
+    sign:key[0]==='L'||key[0]==='B'?-1:1,
+    offset:Number(key.slice(1))
+  }))
   const dx=1.6,nx=Math.ceil((h+61)/dx),ny=Math.ceil(94/dx)
   const cols=nx*2+1,rows=ny*2+1,n=cols*rows
   const gaps=new Float32Array(n),distance=new Float32Array(n)
 
   // Trace the void in a local neighbourhood. Include the fractured edges
-  // but leave the vertical chase and the opening through the knockout clear.
+  // but leave connected knockout throats clear.
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
     const x=(i-nx)*dx,y=(j-ny)*dx,k=j*cols+i
     const u=abs(x)-h+4,v=abs(y)-33
@@ -140,6 +147,11 @@ export function bedding(o:Outlet,read:DepthReader){
     const lip=clamp((3.5-r)/3.5,0,1)
     const face=1+1.7*field(x/21,y/19,seed+3)+drag+.48*grit-.91*lip
     const crown=64+6*field(x/17,3.8,seed+16)
+    let channel=50
+    for(const entry of entries){
+      const outward=entry.sign*(entry.side?x:y)-(entry.side?h:37)
+      if(outward> -4)channel=min(channel,abs((entry.side?y:x)-entry.offset)-11.1-max(0,outward-17)*.11)
+    }
     for(let layer=1;layer<nz-1;layer++){
       const z=layer*dx-42
       // The pore field changes across all three axes. The backing contracts
@@ -150,7 +162,6 @@ export function bedding(o:Outlet,read:DepthReader){
       const p=salt(i+layer*11,j+7*layer,seed+91)
       const rough=grain*.66+.47*(p-.5)-(p<.022?.73:0)
       const depth=max(0,-z)
-      const channel=y>33?abs(x-14)-11.1-max(0,y-54)*.11:50
       const shoulder=crown-y+.26*z+3.1*lump+rough
       const side=edge-depth*.16+1.86*lump+rough
       const top=rounded(side,shoulder,7)

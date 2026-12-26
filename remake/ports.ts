@@ -3,7 +3,7 @@ import type {Wall} from './world'
 import type {XY} from './tracing'
 import {pipeZ} from './route'
 
-export type Box={wall:Wall,id:number,back:boolean,x:number,y:number,gang:1|2}
+export type Box={wall:Wall,id:number,back:boolean,x:number,y:number,gang:1|2,angle?:number,mortar?:number,levelled?:boolean}
 export type Link={box:number,port:string}
 export type Links=[Link|null,Link|null]
 export type Port={link:Link,tip:Vector3,normal:Vector3}
