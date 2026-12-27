@@ -88,8 +88,8 @@ function restoreTarget(renderer:GameRenderer,target:T.RenderTarget|null){
   else renderer.setRenderTarget(target as T.WebGLRenderTarget|null)
 }
 
-// Native compileAsync builds a culled render list synchronously. An idle
-// stream or an unequipped nozzle otherwise gets no pipeline at all.
+// Native compileAsync builds a culled render list synchronously. Make the
+// idle water effect available to that list without drawing it on screen.
 function warmPart(renderer:GameRenderer,part:T.Object3D,camera:T.Camera,scene:T.Scene){
   if(!isGPU(renderer))return renderer.compileAsync(part,camera,scene)
   const visible=part.visible,culled:T.Object3D[]=[]
@@ -105,18 +105,7 @@ function warmPart(renderer:GameRenderer,part:T.Object3D,camera:T.Camera,scene:T.
   }
 }
 
-// A worker can stand outside the starting view but walk immediately into
-// the reflection. Compile its skin variants with the mirror's render state.
-function warmScene(renderer:GameRenderer,scene:T.Scene,camera:T.Camera){
-  if(!isGPU(renderer))return renderer.compileAsync(scene,camera)
-  const culled:T.SkinnedMesh[]=[]
-  try{
-    scene.traverseVisible(o=>{
-      if(o instanceof T.SkinnedMesh&&o.frustumCulled){culled.push(o);o.frustumCulled=false}
-    })
-    return renderer.compileAsync(scene,camera)
-  }finally{for(const o of culled)o.frustumCulled=true}
-}
+
 
 const surfaceShader={
   name:'Hose runoff',
@@ -581,11 +570,10 @@ class Runoff {
     scene.add(plane)
   }
 
-  // Render targets use linear, untone-mapped programs. Compile those variants
-  // with the actual scene lights before play, then restore the screen target
-  // synchronously, before yielding to the loading screen.
-  async prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,hose:T.Object3D,roots:readonly T.Object3D[],hammer?:T.Object3D,wet:T.Object3D[]=[]){
-    this.eye=undefined
+  // Bind the reflection inputs now. The actual reflected scene depends on
+  // where water lands and should never gate entry to a dry construction site.
+  prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,roots:readonly T.Object3D[]){
+    this.eye=camera
     this.shadows.length=0
     if(isGPU(renderer))scene.traverse(o=>{
       if(o instanceof T.DirectionalLight||o instanceof T.SpotLight||o instanceof T.PointLight){
@@ -598,37 +586,6 @@ class Runoff {
     }
     renderer.initRenderTarget(target)
     this.scenery.prepare(renderer,roots)
-    const previous=renderer.getRenderTarget()
-    let ready:Promise<unknown>
-    try{
-      renderer.setRenderTarget(target)
-      const tasks=[warmScene(renderer,scene,camera),warmPart(renderer,hose,camera,scene)]
-      if(isGPU(renderer))for(const mesh of wet)tasks.push(warmPart(renderer,mesh,camera,scene))
-      // Crew tools are detached until an order starts. Include the battery
-      // and the batched head in the linear-output pass before any wet work.
-      if(hammer&&!hammer.parent)tasks.push(warmPart(renderer,hammer,camera,scene))
-      ready=Promise.all(tasks)
-    }finally{
-      restoreTarget(renderer,previous)
-    }
-    await ready
-    // Drivers may defer uniform bindings and buffer uploads until a real draw.
-    // Prime the same target once, offscreen, without creating any water or
-    // changing the player's view. Never draw the target into itself.
-    const preview=new T.PerspectiveCamera(80,1.8,.025,400)
-    preview.position.set(0,-1.6,1.2)
-    preview.rotation.x=.8
-    const prop=hammer&&!hammer.parent?hammer:undefined
-    try{
-      if(prop)scene.add(prop)
-      renderer.setRenderTarget(target)
-      renderer.render(scene,preview)
-    }finally{
-      prop?.removeFromParent()
-      restoreTarget(renderer,previous)
-    }
-    await warmPart(renderer,this.plane,camera,scene)
-    this.eye=camera
   }
 
   reset(walls?:readonly WallPlan[]){
@@ -781,7 +738,7 @@ function makeJet(){
 
 export class Water {
   private readonly runoff:Runoff
-  private nativeEye?:T.Camera
+  private warmIndex=0
   get waterBackend(){return this.runoff.solver.backend}
   get waterSteps(){return this.runoff.solver.steps}
   private readonly edge:SlabRunoff
@@ -860,45 +817,18 @@ export class Water {
     for(const part of this.particles)part.size=0
   }
 
-  async prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,hose:T.Object3D,roots:readonly T.Object3D[],hammer?:T.Object3D){
-    const wet=[this.jet,this.splashes,this.edge.mesh]
-    this.nativeEye=isGPU(renderer)?camera:undefined
-    await this.runoff.prepare(renderer,scene,camera,hose,roots,hammer,wet)
-    await Promise.all([...wet,hose].map(mesh=>warmPart(renderer,mesh,camera,scene)))
+  prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,roots:readonly T.Object3D[]){
+    this.runoff.prepare(renderer,scene,camera,roots)
+    this.warmIndex=0
   }
 
-  // Run the first real screen + reflection bindings while still loading.
-  // The dry map discards every fragment. No flow, ripples or particles
-  // enter the simulation and the original draw state is restored on error.
-  prime(draw:()=>void){
-    const plane=this.runoff.plane,jet=this.jet,splash=this.splashes
-    if(plane.visible||jet.visible||splash.visible)return draw()
-    const count=splash.count,u=jet.material.uniforms
-    const hit=u.hit.value.clone(),position=plane.position.clone(),scale=plane.scale.clone()
-    try{
-      plane.position.set(0,.002,0);plane.scale.set(10,8,1)
-      u.hit.value.set(0,0,-1)
-      splash.count=1
-      this.dummy.matrix.makeTranslation(0,-100,0)
-      splash.setMatrixAt(0,this.dummy.matrix)
-      splash.instanceMatrix.needsUpdate=true
-      jet.visible=splash.visible=plane.visible=true
-      draw()
-      // The first pass has a translated eye and bypasses the static cache.
-      // Turn in place to exercise its colour/depth copies, moving layer and
-      // reflected ceiling before the first actual puddle reaches the floor.
-      const eye=this.nativeEye
-      if(eye){
-        const rotation=eye.quaternion.clone()
-        try{eye.rotation.x=-.85;draw()}
-        finally{eye.quaternion.copy(rotation);eye.updateMatrixWorld()}
-      }
-    }finally{
-      jet.visible=splash.visible=plane.visible=false
-      splash.count=count
-      plane.position.copy(position);plane.scale.copy(scale)
-      u.hit.value.copy(hit)
-    }
+  // At most one small shader job per idle turn. Use the normal first draw
+  // if the player leaves the menu before all four jobs have run.
+  warmNext(renderer:GameRenderer,scene:T.Scene,camera:T.Camera){
+    const part=[this.jet,this.splashes,this.edge.mesh,this.runoff.plane][this.warmIndex]
+    if(!part)return
+    this.warmIndex++
+    return warmPart(renderer,part,camera,scene)
   }
 
   private impact(dt:number,tip:T.Vector3,hit:T.Vector3){

@@ -10,10 +10,16 @@
   #load a{color:#ff9968}
 </style>
 <script>
-  document.addEventListener('DOMContentLoaded',function(){
+  // A stalled module request also delays DOMContentLoaded.
+  function offerRetry(message){
     if(!document.documentElement.hasAttribute('data-boot'))return
-    document.getElementById('loadText').textContent='The game could not load.'
-    document.getElementById('retryLoad').hidden=false
+    const text=document.getElementById('loadText'),link=document.getElementById('retryLoad')
+    if(text&&link){text.textContent=message;link.hidden=false}
+  }
+  const bootTimer=setTimeout(()=>offerRetry('The game is taking longer than usual to download.'),20000)
+  document.addEventListener('DOMContentLoaded',function(){
+    clearTimeout(bootTimer)
+    offerRetry('The game could not load.')
   })
 </script>
 <script type="module" src="./main.ts"></script>
@@ -29,7 +35,7 @@
     <button id="ladderBack" hidden><kbd>Esc</kbd><span>Cancel</span></button>
   </div>
 </div>
-<section id="home" inert aria-label="Main menu">
+<section id="home" aria-label="Main menu">
   <div class="desk">
     <header>
       <div class="kicker">CYPRUS · RESIDENTIAL FIRST FIX</div>
@@ -54,13 +60,14 @@
       <section class="worksite">
         <h2>01 / Work site <span id="jobName">Hillside villa</span></h2>
         <button id="begin" class="launch" disabled><span id="launchLabel">Loading</span><output id="loadProgress" aria-label="Site preparation"><svg aria-hidden="true"><use href="#start-icon-drill"/></svg><span id="loadRatio"></span></output></button>
+        <div id="bootHelp" hidden><span>Taking longer than usual?</span> <a href="">Retry</a> <a id="bootWebGL" href="?renderer=webgl">Use WebGL2</a></div>
         <div class="orderSlip">
           <h3>First fix / Work order <span>1G · 2G · 20 mm PVC</span></h3>
           <div class="summary"><strong id="taskTitle">Install the wall boxes and conduit.</strong><span id="brief">Mark and chase blockwork, seat the boxes, apply mortar, level, then route PVC.</span></div>
           <ol><li><svg aria-hidden="true"><use href="#start-icon-mark"/></svg>Mark</li><li><svg aria-hidden="true"><use href="#start-icon-hammer"/></svg>Chase</li><li><svg aria-hidden="true"><use href="#start-icon-box"/></svg>Fit boxes</li><li><svg aria-hidden="true"><use href="#start-icon-trowel"/></svg>Mortar &amp; level</li><li><svg aria-hidden="true"><use href="#start-icon-pvc"/></svg>Route PVC</li></ol>
         </div>
       </section>
-      <section class="plans">
+      <section class="plans" data-boot-lock inert>
         <h2>02 / Site plans</h2>
         <div class="options">
           <button id="design"><svg aria-hidden="true"><use href="#start-icon-rule"/></svg>Level editor</button>
@@ -73,7 +80,7 @@
           <div class="no-projects"><svg aria-hidden="true"><use href="#start-icon-plan"/></svg><strong>No saved projects</strong><span>Create a site or save one in Level Editor.</span></div>
         </div>
       </section>
-      <section class="utilities">
+      <section class="utilities" data-boot-lock inert>
         <h2>03 / Inspect &amp; setup</h2>
         <div class="options">
           <button id="models"><svg aria-hidden="true"><use href="#start-icon-backbox"/></svg>3D models</button>
@@ -81,7 +88,7 @@
         </div>
       </section>
     </div>
-    <footer><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button></footer>
+    <footer data-boot-lock inert><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button></footer>
   </div>
 </section>
 <div id="viewer" hidden></div>

@@ -49,7 +49,7 @@ export class CrewIdentity {
 
   // The three headshots are rendered once, during loading. No live cameras
   // or extra render loops are needed while the order panel is open.
-  async prepare(source:T.Object3D){
+  async prepare(source:T.Object3D,active:()=>boolean){
     if(photos.length===apprenticeNames.length)return
     const r=this.renderer,size=isGPU(r)?256:224,scene=new T.Scene()
     const canvas=document.createElement('canvas')
@@ -76,6 +76,7 @@ export class CrewIdentity {
     try{
       r.setClearColor(0,0)
       for(let id=0;id<apprenticeNames.length;id++){
+        if(!active())return
         const model=clone(source)
         shareCrewSkin(model)
         this.dress(model,id)
@@ -89,6 +90,7 @@ export class CrewIdentity {
             const read=r.readRenderTargetPixelsAsync(target,0,0,size,size)
             r.setRenderTarget(previous);r.setClearColor(clear,alpha)
             pixels.set(await read)
+            if(!active())return
             r.setClearColor(0,0)
           }else r.readRenderTargetPixels(target,0,0,size,size,pixels)
           for(let y=0;y<size;y++){

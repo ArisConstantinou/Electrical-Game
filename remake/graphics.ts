@@ -3,6 +3,7 @@ import {Renderer,WebGPUBackend,StandardNodeLibrary,type WebGPURenderer,type Node
 import {decorateWetMaterial} from './water-gpu'
 import {decorateSurface} from './surface-gpu'
 import {useSiteBuffers} from './site-buffers'
+import {duringStartup,StartupTimeout} from './startup'
 
 export type GameRenderer=WebGLRenderer|WebGPURenderer
 export const isGPU=(r:GameRenderer):r is WebGPURenderer=>'isWebGPURenderer' in r
@@ -13,10 +14,10 @@ export function webglURL(){
   url.searchParams.set('renderer','webgl')
   return url.href
 }
-export async function finishWarmup(r:GameRenderer){
+export async function firstFrame(r:GameRenderer){
   if(isGPU(r)){
     const backend=r.backend as WebGPUBackend & {device:{queue:{onSubmittedWorkDone():Promise<void>}}}
-    await backend.device.queue.onSubmittedWorkDone()
+    await duringStartup(backend.device.queue.onSubmittedWorkDone(),'frame',20000)
   }
 }
 export function textureLimit(r:GameRenderer){
@@ -55,7 +56,13 @@ export async function createRenderer(canvas:HTMLCanvasElement):Promise<GameRende
   if(preference!=='webgl'&&'gpu' in navigator&&navigator.gpu){
     try{
       const renderer=new SiteRenderer(canvas)
-      await renderer.init()
+      const init=renderer.init()
+      try{await duringStartup(init,'graphics',10000)}
+      catch(error){
+        // A timed-out adapter can still arrive after WebGL took over.
+        if(error instanceof StartupTimeout)void init.then(()=>renderer.dispose(),()=>{})
+        throw error
+      }
       native=true
       canvas.dataset.renderer='webgpu'
       return renderer

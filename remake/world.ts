@@ -180,16 +180,13 @@ export class World{
     this.site.depth.setGeometry(this.site.reflectionRoot,this.coat.kit.root,walls,[...shell,this.station.trackedCasters,...cargo])
     this.ready=Promise.all([this.rig.ready,this.crew.ready,this.site.ready,this.interior.ready,...this.coat.kit.pending,...(this.room?.pending??[]),...this.walls.map(w=>w.body.ready)])
     const planReady=this.plan
-    this.ready=this.ready.then(async assets=>{
+    this.ready=this.ready.then(assets=>{
       if(planReady===this.plan){
         this.walls[0]?.body.prepareDebris()
         this.site.air.bind(this.scene)
         this.waterTargets.prepare([this.site.reflectionRoot,...shell,...cargo])
-        await this.water.prepare(this.renderer,this.scene,this.camera,this.rig.prepareTool('hose').root,
-          [this.site.reflectionRoot,this.coat.kit.root,...shell,...walls],this.crew.firstHammer)
-        // Offscreen programs use linear output. Also prepare the screen
-        // variants for the crew and scenery outside the starting view.
-        if(planReady===this.plan)await this.renderer.compileAsync(this.scene,this.camera)
+        this.water.prepare(this.renderer,this.scene,this.camera,
+          [this.site.reflectionRoot,this.coat.kit.root,...shell,...walls])
       }
       return assets
     })

@@ -1,4 +1,5 @@
-import {createRenderer,finishWarmup,graphicsInfo,isGPU,usingWebGPU,webglURL} from './graphics'
+import {createRenderer,firstFrame,graphicsInfo,isGPU,usingWebGPU,webglURL} from './graphics'
+import {duringStartup,fileProgress,showStage,StartupTimeout} from './startup'
 import './style.css'
 import './home.css'
 import './dock.css'
@@ -36,27 +37,43 @@ const fmt=(h:number)=>[Math.floor(h),Math.round((h%1)*60)].map(n=>String(n).padS
 const set=(key:string,value:string)=>{if(el(key).textContent!==value)el(key).textContent=value}
 const hide=(id:string,value:boolean)=>{const node=el(id);if(node.hidden!==value)node.hidden=value}
 const when=(id:string,f:(e:MouseEvent)=>void)=>{el(id).onclick=f}
-function failure(error:unknown){el('retryLoad').hidden=false;el('load').hidden=false;set('loadText','Could not initialise the site. '+String(error));console.error(error)}
+function failure(error:unknown){
+  el('home').inert=true
+  el('retryLoad').hidden=el('load').hidden=false
+  const reason=error instanceof StartupTimeout?error.message:
+    error instanceof Error&&/webgl|context/i.test(error.message)?'3D graphics are unavailable. Check hardware acceleration and try again.':
+    'The site could not load. Check your connection and try again.'
+  set('loadText',reason)
+  console.error(error)
+}
 
 async function main(){
   // Only uncover the menu after the deferred module and CSS are both ready.
   if(!getComputedStyle(document.documentElement).getPropertyValue('--orange').trim())throw Error('Missing game styles')
-  el('load').hidden=true
+  el('load').hidden=el('retryLoad').hidden=true
   document.documentElement.removeAttribute('data-boot')
-  await new Promise<void>(r=>requestAnimationFrame(()=>r()))
-  const beforeProgress=T.DefaultLoadingManager.onProgress
+  let progress=0
+  const stage=(label:string,value:number)=>{
+    progress=value
+    set('launchLabel',label)
+    set('loadRatio',value+'%')
+    el('begin').style.setProperty('--progress',value+'%')
+  }
+  stage('Starting 3D',3)
+  await showStage()
+  const [renderer]=await duringStartup(Promise.all([createRenderer(el('view') as HTMLCanvasElement),prepareSupplies()]),'site',30000)
+  stage('Building site',10)
+  await showStage()
   T.DefaultLoadingManager.onProgress=(url,loaded,total)=>{
     beforeProgress?.(url,loaded,total)
-    const progress=Math.floor(loaded*100/total)+'%'
-    set('loadRatio',progress)
-    el('begin').style.setProperty('--progress',progress)
+    stage('Loading site',fileProgress(progress,loaded,total))
   }
-  const [renderer]=await Promise.all([createRenderer(el('view') as HTMLCanvasElement),prepareSupplies()])
   let lost=false
   if(isGPU(renderer)){
     const onLost=renderer.onDeviceLost.bind(renderer)
     renderer.onDeviceLost=info=>{
       lost=true
+      if((el('begin') as HTMLButtonElement).disabled){location.replace(webglURL());return}
       syncClock()
       onLost(info)
       // Do not discard an active shift by silently refreshing mid-game.
@@ -71,8 +88,7 @@ async function main(){
   const preview=new URLSearchParams(location.search).get('pipe-poses')
   if(import.meta.env.DEV&&preview){
     const {comparePipes}=await import('./pipe-preview')
-    await world.ready
-    T.DefaultLoadingManager.onProgress=beforeProgress
+    await duringStartup(world.ready,'site',90000)
     hide('home',true)
     comparePipes(world,preview)
     return
@@ -1040,61 +1056,48 @@ async function main(){
     if(mode==='benchmark'&&e.code==='Escape')home()
   })
   const frames:number[]=[]
-  toolCase.prepare(true)
-  await world.ready
+  await duringStartup(world.ready,'site',90000)
   T.DefaultLoadingManager.onProgress=beforeProgress
-  // Upload the two distinct hammer meshes and compile the debris and
-  // glove materials under the loading screen, before the first strike.
+  if(lost)return
+  stage('Preparing 3D',80)
+  await showStage()
+  // Submit only the real starting pose. Do not force every off-camera mesh,
+  // wet reflection, inventory thumbnail and alternate pose through the GPU.
+  equip('hammer')
   world.view()
   world.rig.update(0,{tool:'hammer',contactPose:work.hammer,distance:Infinity,moving:0,crouch:0,
     grounded:true,use:false,pulse:0,charge:0,time:0,roll:0,tilt:0})
-  world.walls[0]?.body.prepareDebris()
-  const prop=world.crew.firstHammer
-  if(prop){world.camera.add(prop);prop.position.z=-1.05}
-  const nozzle=world.rig.prepareTool('hose').root
-  const warmHose=isGPU(renderer)&&!nozzle.parent
-  const paint=work.marks.children[0]
-  const warmPaint=isGPU(renderer)&&paint instanceof T.InstancedMesh&&!paint.visible&&paint.count===0
-  const culled:T.Object3D[]=[]
-  try{
-    if(isGPU(renderer)){
-      if(warmHose)world.camera.add(nozzle)
-      // Upload one degenerate instance to warm the actual spray batch.
-      // The first player dab overwrites this unused slot.
-      if(warmPaint){
-        paint.setMatrixAt(0,new T.Matrix4().makeScale(0,0,0))
-        paint.instanceMatrix.needsUpdate=true
-        paint.count=1
-        paint.visible=true
-      }
-      world.rig.poseShadow(world.player)
-      // r185 keys shaders by render context, including nesting depth.
-      // compileAsync on a standalone target misses the in-scene mirror.
-      // Include workers, tools and scenery outside the starting view for
-      // the dry draws only. No extra geometry is drawn during play.
-      world.scene.traverseVisible(o=>{
-        if(o instanceof T.Mesh&&o.frustumCulled){
-          culled.push(o)
-          o.frustumCulled=false
-        }
-      })
-    }
-    const prime=()=>world.water.prime(()=>world.renderer.render(world.scene,world.camera))
-    prime()
-    const model=world.crew.operators[0]?.model
-    if(model&&isGPU(renderer))world.waterTargets.primeSkins(model,prime)
-  }finally{
-    for(const o of culled)o.frustumCulled=true
-    if(warmPaint){paint.visible=false;paint.count=0}
-    if(warmHose)nozzle.removeFromParent()
-    if(prop){prop.removeFromParent();prop.position.z=0}
+  if(isGPU(renderer)){
+    // Leave the browser responsive while the driver compiles the shaders.
+    // Use the player's actual frustum and keep the offscreen passes lazy.
+    world.scene.updateMatrixWorld()
+    await duringStartup(renderer.compileAsync(world.scene,world.camera),'frame',20000)
+    if(lost)return
   }
-  toolCase.prime()
-  home();equip('hammer');world.render(0)
-  await finishWarmup(renderer)
+  stage('First view',92)
+  await showStage()
+  world.render(0)
+  stage('Finishing',97)
+  await firstFrame(renderer)
   if(lost)return
+  // Expose the menu, enabled button and label in the same JavaScript turn.
+  home()
   el('begin').removeAttribute('disabled')
+  el('home').querySelectorAll<HTMLElement>('[data-boot-lock]').forEach(node=>{node.inert=false})
   el('load').hidden=true
+  performance.mark('site-ready')
+
+  const plan=world.plan
+  async function warmWater(){
+    if(mode!=='home'||entered||lost||document.hidden||plan!==world.plan)return
+    try{
+      const job=world.water.warmNext(renderer,world.scene,world.camera)
+      if(!job)return
+      await job
+      requestIdleCallback(warmWater)
+    }catch(error){console.warn('Water will load on demand.',error)}
+  }
+  if(typeof requestIdleCallback==='function')requestIdleCallback(warmWater)
   const state=()=>({mode,loosePVC:world.offcuts.state(),paused:readingClipboard()&&shift==='paused',siteTime:world.time,workDates:schedule.save(),roomPlan:sheet.state(),observe,ladder:ladder.save(),ladderPhase:ladder.phase,ladderAngle:ladder.degrees,ladderBlocked:ladder.blocked,mouseLocked:input.locked,apprentices:orders.status().map(s=>({...s,name:apprenticeNames[s.id],commands:orders.commands(s.id)})),bentStock:orders.bentStock,orderPanel:planner.active,owners:orders.owners,sprayMode:work.sprayMode,autoSpray:orders.autoSpray,sprayPending:orders.pendingSpray,sprayJobs:orders.sprayJobs.map(({id,owner,wall,back,cursor,points,ends,stamp,pipeId})=>({id,owner,wall,back,cursor,total:points.length/2,ends,stamp,pipeId})),carrying:world.supplies?.held?.name,supplies:world.supplies?.save(),controlsHidden:hideDock,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,distribution:work.db.save(),freeBoxes:work.boxes.save(),boxGang:work.boxGang,pvcMode:work.pvc.mode,freePVC:work.pvc.pipes.map(p=>({id:p.id,floor:!!p.floor,crew:p.crew,secured:p.secured,links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:world.station.save(),wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,...graphicsInfo(world.renderer),waterBackend:world.water.waterBackend,waterSteps:world.water.waterSteps,frames:frames.slice(-60)}})
   Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
   if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,ladder,input,step,load,sound,clipboard,toolCase,schedule,state}})
@@ -1107,10 +1110,23 @@ async function main(){
     if(updating()&&!frameId)frameId=requestAnimationFrame(loop)
   }
 }
+// Recovery stays usable even if an asset fetch never settles. Never reload
+// an active shift automatically, or loop when WebGL2 is already selected.
+const beforeProgress=T.DefaultLoadingManager.onProgress
+const helpTimer=window.setTimeout(()=>{
+  const fallback=el('bootWebGL') as HTMLAnchorElement
+  fallback.hidden=el('view').dataset.renderer==='webgl2'||new URLSearchParams(location.search).get('renderer')==='webgl'
+  fallback.href=webglURL()
+  el('bootHelp').hidden=false
+},11000)
 main().catch(error=>{
-  if(!usingWebGPU()){failure(error);return}
+  if(!usingWebGPU()||error instanceof StartupTimeout&&error.stage==='site'){failure(error);return}
   // Only retry during boot, before play starts. The explicit renderer
   // parameter makes this a single fallback attempt, even on a bad asset.
   console.warn('WebGPU site preparation failed. Retrying in WebGL2.',error)
   location.replace(webglURL())
+}).finally(()=>{
+  T.DefaultLoadingManager.onProgress=beforeProgress
+  clearTimeout(helpTimer)
+  el('bootHelp').hidden=true
 })

@@ -25,7 +25,14 @@
 #home button:hover,#home button:focus-visible {background:#fff8c6;outline:2px solid #b78a00;outline-offset:1px}
 #home #begin {font-size:clamp(28px,4vw,40px);font-weight:900;letter-spacing:.09em;border:2px solid #b29223;background:var(--gold);color:#233125;box-shadow:0 5px 0 #ae8a19;justify-content:center;position:relative;min-height:72px;padding:5px;width:100%}
 #home #begin:hover {background:#ffe86c}
-#home #begin:disabled {background:#e0d594;opacity:1}
+#home #begin:disabled {background:#e0d594;opacity:1;padding-inline:12px 84px;font-size:clamp(16px,2.4vw,25px);letter-spacing:.045em}
+#home #begin:disabled #launchLabel {text-align:center}
+@media (prefers-reduced-motion:no-preference) {
+  #home #begin:disabled:after {background:linear-gradient(100deg,#a87806 35%,#ffee92 50%,#a87806 65%);background-size:230% 100%;animation:site-loading 1.8s linear infinite}
+  @keyframes site-loading {from{background-position:100%}to{background-position:0}}
+}
+#bootHelp {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0 12px;color:#294a40;font-size:14px;padding-top:8px}
+#bootHelp a {color:#134e43;display:inline-flex;align-items:center;min-height:44px;font-weight:800;text-underline-offset:3px}
 #home #begin:disabled:after {content:"";position:absolute;bottom:0;left:0;background:#b68b12;height:4px;width:var(--progress,0%)}
 #loadProgress {position:absolute;right:13px;font-size:14px;letter-spacing:0;display:flex;align-items:center;gap:6px}
 #home #begin:enabled #loadProgress {display:none}

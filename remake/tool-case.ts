@@ -205,35 +205,28 @@ export class ToolCase {
     observer.observe(root);observer.observe(this.rail);observer.observe(root.querySelector('.tc-actions')!)
     world.renderer.domElement.addEventListener('webglcontextrestored',()=>{this.cached=this.warmed=false})
   }
-  // Yield between models while the site loads. Once the title screen is
-  // interactive only idle turns are allowed to finish the remaining tools.
-  // Never run these constructors in the player's movement loop.
-  prepare(loading=false){
+  // Leave the entire case off the startup path. The current tool can be
+  // selected immediately even if the remaining previews have not been built.
+  prepare(){
     if(this.idle||!this.actions.isHome?.()||this.warmed)return
     this.idle=true
     const step=()=>{
       this.idle=false
       if(!this.actions.isHome?.())return
       if(this.preview.size===tools.length){
-        // All the preview materials share this light rig. Warm their programs
-        // on a separate title-screen idle turn, without drawing a frame.
         this.warmed=true
-        this.scene.environment=this.world.scene.environment
-        void this.world.renderer.compileAsync(this.scene,this.camera).catch(()=>{this.warmed=false})
+        try{this.prime()}catch(error){this.warmed=false;console.warn('Tool previews will load on demand.',error)}
         return
       }
       this.next()
-      this.prepare(loading&&!this.primed)
+      this.prepare()
     }
-    if(loading)window.setTimeout(step,0)
-    else if(typeof requestIdleCallback==='function')requestIdleCallback(step,{timeout:1000})
+    if(typeof requestIdleCallback==='function')requestIdleCallback(step,{timeout:1000})
     else window.setTimeout(step,100)
   }
-  private primed=false
   // A shader compile alone leaves the first upload of the textures and
-  // vertex buffers to Q. Bind them before the initial full screen draw.
-  prime(){
-    this.primed=true
+  // vertex buffers to Q. Bind them only while the menu covers the canvas.
+  private prime(){
     if(!this.kit)return
     const {renderer}=this.world,viewport=renderer.getViewport(new T.Vector4())
     const clear=renderer.autoClear

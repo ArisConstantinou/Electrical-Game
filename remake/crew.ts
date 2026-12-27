@@ -543,14 +543,15 @@ export class Crew {
     this.floor=new CrewPath(plan,solids)
     this.space.bindPlan(plan)
     if(renderer)this.identity=new CrewIdentity(renderer)
-    this.ready=new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/worker/worker-apprentice-lod.glb').then(async({scene})=>{
+    this.ready=new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/worker/worker-apprentice-lod.glb').then(({scene})=>{
       if(this.disposed){freeSkin(scene);release(scene);return}
       this.source=scene
       fitPPE(scene)
       batchCrew(scene,true)
       prepareSkinBounds(scene)
-      await this.identity?.prepare(scene)
       this.setCount(this.count)
+      // Portrait readback is cosmetic. A slow GPU must not stall the crew.
+      void this.identity?.prepare(scene,()=>!this.disposed).catch(error=>console.warn('Crew portraits unavailable.',error))
     })
     this.ready.catch(error=>console.error('Site apprentice failed to load',error))
   }
