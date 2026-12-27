@@ -8,6 +8,17 @@
 <link rel="preload" href="/Electrical-Game/assets/worker/worker-apprentice-lod.glb" as="fetch" crossorigin>
 <link rel="preload" href="/Electrical-Game/assets/vegetation/courtyard-tree/courtyard-tree-optimized.glb" as="fetch" crossorigin>
 <link rel="preload" href="/Electrical-Game/assets/masonry/human-laid-brick-face-atlas-v3.png" as="image" crossorigin>
+<!-- Start nested GLTF and decoder requests once the game module has arrived.
+     Staging these alongside the engine can delay its download on slower links. -->
+<template id="siteTransfers">
+<link rel="preload" href="/Electrical-Game/assets/vegetation/wild-rooibos-1k/wild_rooibos_bush_1k.gltf" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/draco/draco_decoder.wasm" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/draco/draco_wasm_wrapper.js" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/vegetation/wild-rooibos-1k/textures/wild_rooibos_bush_arm_1k.jpg" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/vegetation/wild-rooibos-1k/textures/wild_rooibos_bush_diff_1k.jpg" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/vegetation/wild-rooibos-1k/textures/wild_rooibos_bush_nor_gl_1k.jpg" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/Electrical-Game/assets/vegetation/wild-rooibos-1k/wild_rooibos_bush.bin" as="fetch" crossorigin fetchpriority="low">
+</template>
 <style>
   html[data-boot]{background:#122123;color:#f9f7ee;font:16px/1.5 "Segoe UI",sans-serif}
   html[data-boot] #app>:not(#load){display:none!important}
@@ -26,6 +37,11 @@
   document.addEventListener('DOMContentLoaded',function(){
     clearTimeout(bootTimer)
     offerRetry('The game could not load.')
+    if(!document.documentElement.hasAttribute('data-boot')){
+      const transfers=document.getElementById('siteTransfers')
+      document.head.append(transfers.content)
+      transfers.remove()
+    }
   })
 </script>
 <script type="module" src="./main.ts"></script>
