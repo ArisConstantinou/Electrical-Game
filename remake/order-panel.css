@@ -1,0 +1,235 @@
+/* One board for work orders, review and crew management. The camera and
+   the live wall target stay in their original coordinate system. */
+#crewPlan {
+  --ink:#153e3d;--muted:#4b6060;--sub:var(--muted);--edge:#21494a40;
+  --accent:#98500f;--paper:#f8f2de;--gold:#edb446;
+  --mono:Consolas,"Courier New",monospace;
+  position:absolute;z-index:3;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  display:flex;flex-direction:column;isolation:isolate;
+  width:min(516px,100% - 32px);max-height:calc(100% - 52px);
+  padding:62px 35px 29px 49px;border-radius:17px;border:1px solid #663817;
+  color:var(--ink);font:500 15px/1.26 Bahnschrift,"Segoe UI",sans-serif;
+  background:
+    linear-gradient(112deg,#ffdfa32e,transparent 42%,#6627042e),
+    repeating-linear-gradient(86deg,#52220718 0 1px,transparent 1px 5px,#ffe3a810 5px 7px,transparent 7px 12px),
+    repeating-radial-gradient(ellipse 52% 180% at 64% 132%,#8d461412 1px,#fec17330 4px,#793d1110 9px,#6c31031c 11px),
+    linear-gradient(86deg,#995422,#bd8246 23%,#ae6f38 70%,#b47635);
+  box-shadow:inset 0 1px 1px #ffebb295,inset 0 0 0 3px #ffd5992e,
+    inset 0 -3px 4px #6c3407b5,0 3px 0 #572d10,0 7px 16px #21110885,0 22px 70px #100c045c;
+  touch-action:pan-y;
+}
+#crewPlan.cp-management {width:min(580px,100% - 32px)}
+#crewPlan:not(.cp-drawing)>.cp-body {flex:1 1 auto}
+/* Ivory ruled stock with a double margin and the edges of two sheets below it. */
+#crewPlan:not(.cp-drawing)::before {
+  content:"";position:absolute;inset:18px 13px 15px;z-index:-1;pointer-events:none;
+  background:
+    linear-gradient(to right,transparent 22px,#b856383d 22px 23px,transparent 23px 25px,#b8563826 25px 26px,transparent 26px),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='142' height='142'><filter id='grain'><feTurbulence type='fractalNoise' baseFrequency='.79' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%25' height='100%25' filter='url(%23grain)' opacity='.11'/></svg>"),
+    repeating-linear-gradient(to bottom,transparent 0 25px,#50889722 25px 26px),
+    linear-gradient(109deg,#fffdfaaf,transparent 40%,#dbb96521 92%),var(--paper);
+  border:1px solid #fff9e6;box-shadow:0 1px 0 #b8a47a,1px 3px 0 #f4e7c7,2px 4px 0 #a88f68,
+    2px 6px 0 #ead9b6,1px 7px 6px #3e1f0680,0 0 9px #422b0b88;
+}
+/* Stamped spring clip, twin coils, screw heads and rubber end pads. */
+#crewPlan:not(.cp-drawing)::after {
+  content:"";position:absolute;pointer-events:none;z-index:1;left:50%;top:-12px;
+  transform:translateX(-50%);width:min(46%,210px);aspect-ratio:216/76;
+  filter:drop-shadow(0 3px 2px #2c231982);
+  background:center/contain no-repeat url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='216' height='76' viewBox='0 0 216 76'><defs><linearGradient id='steel' x2='0.05' y2='1'><stop stop-color='%23fafbf8'/><stop offset='.09' stop-color='%23848986'/><stop offset='.17' stop-color='%23d4d7d2'/><stop offset='.41' stop-color='%23f8f6ea'/><stop offset='.56' stop-color='%238f9697'/><stop offset='.93' stop-color='%23464d4c'/><stop offset='1' stop-color='%23a7a9a2'/></linearGradient><linearGradient id='shine'><stop stop-color='%23193039'/><stop offset='.06' stop-color='%23b6bcba'/><stop offset='.16' stop-color='%23fffdf5'/><stop offset='.31' stop-color='%23929995'/><stop offset='.53' stop-color='%23d9dcda'/><stop offset='.72' stop-color='%23fffff7'/><stop offset='.91' stop-color='%23939998'/><stop offset='1' stop-color='%23454a4b'/></linearGradient><linearGradient id='pin' x2='0' y2='1'><stop stop-color='%23eaeae6'/><stop offset='.12' stop-color='%233e4646'/><stop offset='.34' stop-color='%23fffdf3'/><stop offset='.54' stop-color='%23ced0c9'/><stop offset='.83' stop-color='%233a403f'/><stop offset='1' stop-color='%23737b7a'/></linearGradient><g id='bolt'><circle r='6' fill='%23252c2c'/><circle cy='-.5' r='5.1' fill='url(%23steel)' stroke='%23eff0e5' stroke-width='.7'/><path d='M-2.7 2.4L2.7-2.4' stroke='%23313a38' stroke-width='1.7'/></g><g id='spring'><rect width='25' height='15' rx='3' fill='url(%23pin)' stroke='%234d5351'/><path d='M3 1v13m3-13v13m3-13v13m3-13v13m3-13v13m3-13v13m3-13v13' stroke='%23313933' stroke-width='1.3'/></g></defs><path d='M29 33V17q0-5 5-5h55q5 0 8-5q10-12 22 0q3 5 8 5h55q5 0 5 5v16Z M103 10a5 5 0 1 0 10 0a5 5 0 1 0-10 0' fill-rule='evenodd' fill='url(%23steel)' stroke='%23464847' stroke-width='1.2'/><path d='M34 14h58M124 14h58' stroke='%23fffbec' stroke-width='1.1'/><circle cx='108' cy='10' r='6.3' fill='none' stroke='%23efefe9' stroke-width='1.1'/><rect x='17' y='24' width='182' height='38' rx='6' fill='url(%23shine)' stroke='%23454945' stroke-width='1.5'/><rect x='18' y='26' width='180' height='35' rx='5' fill='url(%23steel)' opacity='.72'/><path d='M23 27h170M23 58h170' fill='none' stroke='%23fffbea' stroke-opacity='.85'/><use href='%23bolt' x='30' y='42'/><use href='%23bolt' x='186' y='42'/><rect x='37' y='24' width='142' height='8' rx='3' fill='url(%23pin)' stroke='%2339413f' stroke-width='1.3'/><use href='%23spring' x='50' y='20'/><use href='%23spring' x='141' y='20'/><path d='M45 32h126l21 24q3 6-4 9H28q-7-3-4-9Z' stroke='%233b4141' stroke-width='1.7' fill='url(%23steel)'/><path d='M45 34h126l18 22H27Z' fill='url(%23shine)' opacity='.52'/><path d='M49 38h117l8 12H41Z' stroke='%23565e5b' fill='none'/><path d='M49 39.5h116l6 9' stroke='%23fffcf0' fill='none'/><path d='M73 43h70m-68 3h66' stroke='%23454b48' stroke-width='1' opacity='.8'/><rect x='9' y='55' width='198' height='14' rx='4' fill='url(%23pin)' stroke='%23414641'/><rect x='6' y='54' width='18' height='17' rx='4' fill='%232c3532'/><rect x='192' y='54' width='18' height='17' rx='4' fill='%232c3532'/><path d='M8 57h14m172 0h14' stroke='%2374837b' stroke-width='1.5'/></svg>");
+}
+#crewPlan header,#crewPlan footer,#crewPlan button,#crewPlan .cp-owner,#crewPlan .cp-line,
+#crewPlan .cp-count,#crewPlan .cp-section,#crewPlan .cp-draft,#crewPlan .cp-supplies {
+  display:flex;align-items:center;gap:10px
+}
+#crewPlan header {flex:none;padding:6px 2px 11px;border-bottom:3px double var(--ink)}
+#crewPlan .cp-heading {min-width:0;flex:1}
+#crewPlan h2 {flex:auto;font-weight:700;font-size:30px;letter-spacing:-.035em;line-height:1.04;margin:0}
+#crewPlan .cp-heading small {
+  margin:0 0 4px;font:700 11px/1.15 var(--mono);letter-spacing:.085em;text-transform:uppercase;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)
+}
+#crewPlan p {font-size:14px;color:var(--muted);margin:7px 0 11px}
+#crewPlan .cp-body {
+  padding:4px 5px 8px;min-height:0;overflow:auto;overscroll-behavior:contain;
+  touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#82674778 transparent;scroll-padding-block:5px
+}
+#crewPlan button {
+  background:#fffdf245;border:1px solid #395c596b;color:var(--ink);padding:8px 11px;
+  border-radius:4px;min-height:39px;min-width:0;font:600 14px/1.18 Bahnschrift,"Segoe UI",sans-serif
+}
+#crewPlan button:hover {background:#efdbaa9e;border-color:#956427}
+#crewPlan button:focus {outline:2px solid #a85810;outline-offset:1px;background:#f6dfa3;color:#452f15}
+#crewPlan button:focus-visible {outline-width:2px}
+#crewPlan kbd {
+  display:inline-grid;place-items:center;flex:none;min-width:22px;padding:3px 4px;
+  border:1px solid #395e594f;border-radius:3px;background:#fff9eac9;color:var(--ink);box-shadow:0 1px #35575342;
+  text-transform:uppercase;white-space:nowrap;font:700 12px/1.05 var(--mono)
+}
+#crewPlan svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#crewPlan :is(header,.cp-line) button {padding:5px;min-height:32px;background:transparent;border-color:transparent}
+#crewPlan :is(header,.cp-line) button:is(:hover,:focus) {background:#f2d89a;color:#682e10}
+#crewPlan small {display:block;font:500 13px/1.3 "Segoe UI",sans-serif;color:var(--muted);margin-top:2px}
+#crewPlan em {font:700 12px/1.15 var(--mono);color:var(--accent)}
+#crewPlan header .cp-stamp {
+  display:inline-block;transform:rotate(-5deg);padding:5px 8px;min-height:0;
+  color:#95501b;border:2px solid currentColor;box-shadow:inset 0 0 0 2px #fcf4da,inset 0 0 0 3px #9d501e66;
+  border-radius:3px;white-space:nowrap;font:700 12px/1.3 var(--mono);letter-spacing:.07em;text-transform:uppercase
+}
+#crewPlan .cp-section {
+  justify-content:space-between;margin:9px 0 4px;font:600 12px/1.25 var(--mono);
+  text-transform:uppercase;letter-spacing:.065em
+}
+#crewPlan .cp-section span {letter-spacing:.02em;color:var(--muted);font-size:11px}
+#crewPlan .cp-person-row,#crewPlan .cp-choice {width:100%;text-align:left;gap:12px}
+#crewPlan .cp-person-row {
+  border-radius:1px;border-color:transparent transparent var(--edge);
+  background:transparent;padding:6px 8px 6px 18px;border-left:3px solid transparent
+}
+#crewPlan .cp-person-row:hover {background:#ead18a54}
+#crewPlan .cp-person-row[aria-pressed=true] {border-left-color:var(--ink);background:#7ca59836}
+#crewPlan .cp-person-row[aria-pressed=true] kbd {background:var(--ink);color:var(--paper)}
+#crewPlan .cp-person-row:focus {border-left-color:#ac6319;background:linear-gradient(95deg,#efc968b0,#f6df995c)}
+#crewPlan .cp-person {flex:1;min-width:0}
+#crewPlan .cp-person b {font-size:18px;line-height:1.08;letter-spacing:-.02em}
+#crewPlan .cp-person em {margin-left:10px;text-transform:uppercase;font-size:11px}
+#crewPlan .cp-person small {display:flex;white-space:nowrap;color:var(--ink)}
+#crewPlan [data-status] span:first-child {overflow:hidden;text-overflow:ellipsis}
+#crewPlan [data-status] span:last-child {flex:none;white-space:pre;font-variant-numeric:tabular-nums}
+#crewPlan [data-status][data-blocked] {color:#963e1f;font-weight:700}
+#crewPlan .cp-person .cp-next {display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+#crewPlan .cp-face {
+  display:block;flex:none;width:50px;height:52px;overflow:hidden;
+  border:2px solid #fffbea;outline:1px solid #61584b54;box-shadow:1px 2px 2px #4636193b;
+  background:linear-gradient(125deg,#d9d4bf,#a5b1a1 63%,#879480)
+}
+#crewPlan .cp-face img {display:block;height:100%;width:100%;object-fit:cover}
+#crewPlan .cp-roster {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px
+}
+#crewPlan .cp-roster .cp-person-row {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px;container-type:inline-size;
+  align-content:start;align-items:center;padding:5px 4px;border-right:1px solid var(--edge)
+}
+#crewPlan .cp-roster .cp-face {width:38px;height:40px}
+#crewPlan .cp-roster .cp-person b {font-size:16px}
+#crewPlan .cp-roster .cp-person em {display:block;margin:3px 0 0;font-size:10px}
+#crewPlan .cp-roster kbd {grid-column:3;min-width:19px;padding:3px}
+#crewPlan .cp-roster small {grid-column:1/-1;min-width:0;font-size:12px;margin:0}
+#crewPlan .cp-roster [data-status]:not([data-blocked]) {color:var(--ink)}
+#crewPlan .cp-roster [data-status] span {display:block;white-space:normal}
+#crewPlan .cp-roster [data-status] span:last-child {color:var(--muted)}
+#crewPlan .cp-roster .cp-next {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Fit the name beneath its portrait using the space in each column. */
+@container (max-width:108px) {
+  #crewPlan .cp-roster .cp-person {grid-column:1/-1;grid-row:2}
+  #crewPlan .cp-roster .cp-face {width:min(32px,52cqi);height:34px}
+}
+#crewPlan .cp-owner {font-size:18px;font-weight:700;margin:10px 0 5px;gap:10px}
+#crewPlan .cp-owner .cp-face {width:36px;height:38px}
+#crewPlan .cp-line,#crewPlan .cp-draft {font-size:14px;border-bottom:1px solid var(--edge);padding:3px}
+#crewPlan .cp-line small,#crewPlan .cp-draft small {font:700 13px var(--mono);color:var(--accent);min-width:20px}
+#crewPlan .cp-line button,#crewPlan .cp-count span {margin-left:auto}
+#crewPlan .cp-draft {min-height:28px}
+#crewPlan .cp-undo-db {margin:3px 0 0 auto;min-height:36px;font-size:14px;color:#823d22}
+#crewPlan .wp-panel {
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 10px;
+  padding:7px 0;color:var(--ink);font-size:15px;line-height:1.35;border-top:1px solid var(--edge)
+}
+#crewPlan .wp-panel span {color:var(--accent)}
+#crewPlan .cp-choice {padding:13px;justify-content:space-between;font-size:17px;margin-top:8px}
+#crewPlan .cp-count {padding:8px 0 10px;border-bottom:1px solid var(--edge);margin:0 3px 8px}
+#crewPlan .cp-count span {margin:0 auto 0 0}
+#crewPlan .cp-count button {font-size:20px;width:39px;justify-content:center}
+#crewPlan output {min-width:24px;text-align:center;font:700 20px var(--mono);color:var(--ink)}
+#crewPlan .cp-actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:6px 0}
+#crewPlan .cp-actions button {display:grid;grid-template-columns:1fr auto;gap:5px 4px;text-align:left;padding:8px 10px}
+#crewPlan .cp-actions button span {grid-row:2;grid-column:1/-1}
+#crewPlan .cp-actions svg {color:var(--ink);width:23px;height:23px}
+#crewPlan .cp-supplies {
+  justify-content:space-between;gap:5px;flex-wrap:wrap;font:600 12px var(--mono);
+  margin:12px 0 1px;padding:8px 0 0;border-top:1px dashed #21494a63
+}
+#crewPlan .cp-supplies b {text-transform:uppercase;letter-spacing:.07em}
+#crewPlan .cp-supplies span {color:var(--muted)}
+#crewPlan small[data-log] {font-size:12px;margin:6px 0 0;color:var(--accent)}
+#crewPlan .cp-notice {margin:0 6px 6px;padding:7px 10px;border-left:3px solid #984627;background:#f6d5aa;color:#742d14;font-size:14px}
+#crewPlan .cp-nav {display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0 10px;color:var(--muted);font-size:12px}
+#crewPlan .cp-nav kbd {font-size:11px;padding:2px 4px;box-shadow:none}
+#crewPlan .cp-nav kbd:not(:first-child) {margin-left:5px}
+#crewPlan footer {border-top:2px solid var(--ink);padding:10px 2px 0;flex-shrink:0;gap:9px}
+#crewPlan footer button {flex:auto;justify-content:center}
+#crewPlan .cp-primary {background:var(--ink);color:#fff7dc;border-color:var(--ink)}
+#crewPlan .cp-primary:is(:hover,:focus) {background:#225652;color:#fff8df;border-color:var(--ink)}
+#crewPlan .cp-primary kbd {background:#ffffef25;color:inherit;border-color:#fff6da77}
+#crewPlan.cp-drawing {
+  inset:auto auto 12px 50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 18px);max-height:calc(100% - 18px);
+  padding:2px 5px;flex-flow:row wrap;align-items:center;overflow:auto;border-radius:5px;background:#f9f2dff7;
+  border:1px solid #d5c19d;box-shadow:0 3px 10px #0004
+}
+#crewPlan.cp-drawing .cp-body {display:flex;align-items:center;flex:auto;padding:6px 10px}
+#crewPlan.cp-drawing p {margin:0;color:var(--ink)}
+#crewPlan.cp-drawing footer {border:0;padding:4px;flex:auto}
+#crewPlan.cp-drawing .cp-notice {order:1;width:100%}
+.planning #dock button[inert],.planning #hideDock {opacity:.5}
+.pointing #dock,.pointing #hideDock {visibility:hidden}
+.pointing #reticle {width:6px;height:6px}
+.pointing #reticle.cp-ready {background:#ffe163;outline:2px solid #ffe163;outline-offset:5px}
+@media(min-width:901px) and (max-width:1220px){
+  #hud #dock button {padding-inline:8px;gap:5px}
+  #hud #dock button svg {display:none}
+  #hud #dispatch:has(>button:not([hidden])) #message {display:none}
+}
+@media(max-width:900px),(any-pointer:coarse){
+  #crewPlan button {min-height:44px}
+  #hud #dock {flex-shrink:0}
+}
+@media(max-width:675px){
+  #hud #dock {max-width:100%;justify-content:space-between}
+  #hud #dock button {width:min(44px,13vw);min-width:0}
+  #hud #dispatch {flex:1 1 auto;max-width:100%}
+  #hud #dispatch:has(>button:not([hidden])) {flex-basis:100%}
+  #hud #message {height:auto}
+  #crewPlan.cp-drawing p {font-size:13px}
+}
+@media(any-pointer:coarse) and (max-width:960px){
+  .onsite #hud {flex-wrap:wrap;justify-content:space-between}
+  #hud #dispatch {min-width:0}
+  #hud #dock button {width:44px;padding-inline:0}
+  #hud #dock button span {display:none}
+}
+@media(max-width:520px),(max-height:640px){
+  #crewPlan:not(.cp-drawing) {width:min(486px,100% - 16px);max-height:calc(100% - 28px);padding:43px 19px 21px 31px;border-radius:12px}
+  #crewPlan:not(.cp-drawing)::before {inset:15px 7px 10px;background-position:-9px 0,0 0,0 0,0 0}
+  #crewPlan:not(.cp-drawing)::after {width:147px;top:-9px}
+  #crewPlan header {gap:6px;padding:4px 1px 7px}
+  #crewPlan h2 {font-size:23px}
+  #crewPlan .cp-face {width:42px;height:44px}
+  #crewPlan .cp-body {padding:4px}
+  #crewPlan .cp-person-row {padding:5px 5px 5px 17px;gap:8px}
+  #crewPlan .cp-owner {margin-bottom:2px}
+  #crewPlan .cp-heading small {font-size:10px;letter-spacing:.04em}
+  #crewPlan .cp-actions button {padding:7px;font-size:13px}
+  #crewPlan .cp-actions {gap:5px}
+  #crewPlan .cp-nav {padding-block:3px 7px}
+  #crewPlan footer {padding-top:6px}
+}
+@media(max-width:405px){
+  #crewPlan header em.cp-stamp {display:none}
+  #crewPlan header button.cp-stamp {font-size:10px;padding-inline:5px}
+  #crewPlan .cp-person small {font-size:12px}
+  #crewPlan .cp-actions button {padding:6px 4px;font-size:12px}
+  #crewPlan .cp-supplies {font-size:11px}
+  #crewPlan footer button {padding-inline:6px}
+}
+@media(max-height:420px),(hover:none) and (pointer:coarse){
+  #crewPlan .cp-nav {display:none}
+}
+@media(max-height:420px){
+  #crewPlan:not(.cp-drawing) {padding-top:26px;padding-bottom:15px;max-height:calc(100% - 20px)}
+  #crewPlan:not(.cp-drawing)::after {top:-8px;width:91px}
+  #crewPlan:not(.cp-drawing)::before {inset-block:9px}
+  #crewPlan .cp-heading small {display:none}
+  #crewPlan header {padding-block:0 3px}
+  #crewPlan footer {padding-top:4px}
+}

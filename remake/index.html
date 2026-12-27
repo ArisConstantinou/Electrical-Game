@@ -1,10 +1,34 @@
 <!doctype html>
-<html lang="en"><head>
+<html lang="en" data-boot><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#131b1c"><title>Wire the House · Hillside</title><link rel="icon" href="data:,">
+<style>
+  html[data-boot]{background:#122123;color:#f9f7ee;font:16px/1.5 "Segoe UI",sans-serif}
+  html[data-boot] #app>:not(#load){display:none!important}
+  html[data-boot] #load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center}
+  html[data-boot] .brand{font-weight:700;letter-spacing:.14em;color:#ff8b57}
+  #load a{color:#ff9968}
+</style>
+<script>
+  document.addEventListener('DOMContentLoaded',function(){
+    if(!document.documentElement.hasAttribute('data-boot'))return
+    document.getElementById('loadText').textContent='The game could not load.'
+    document.getElementById('retryLoad').hidden=false
+  })
+</script>
+<script type="module" src="./main.ts"></script>
 </head><body><main id="app">
-<div id="load" hidden><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span></div>
-<div id="scene"><canvas id="view" tabindex="0" aria-label="First person construction site"></canvas><i id="reticle" hidden></i></div>
+<div id="load" role="status"><div class="brand"><i></i> WIRE THE HOUSE</div><span id="loadText">Preparing the site…</span><a id="retryLoad" href="" hidden>Try again</a><noscript>Enable JavaScript to play.</noscript></div>
+<div id="scene"><canvas id="view" tabindex="0" aria-label="First person construction site"></canvas><i id="reticle" hidden></i>
+  <div id="writingPlane"><aside id="crewPlan" aria-label="Apprentice orders" hidden></aside></div>
+  <section id="toolCase" hidden aria-label="Toolbox"></section>
+  <div id="siteActions" hidden>
+    <button id="propAction" hidden><kbd>E</kbd><span id="propActionLabel"></span></button>
+    <button id="ladderAction" hidden><kbd>Y</kbd><span id="ladderActionLabel"></span></button>
+    <button id="ladderRotate" hidden><kbd>R</kbd><span>Rotate</span></button>
+    <button id="ladderBack" hidden><kbd>Esc</kbd><span>Cancel</span></button>
+  </div>
+</div>
 <section id="home" inert aria-label="Main menu">
   <div class="desk">
     <header>
@@ -35,11 +59,6 @@
           <div class="summary"><strong id="taskTitle">Install the wall boxes and conduit.</strong><span id="brief">Mark and chase blockwork, seat the boxes, apply mortar, level, then route PVC.</span></div>
           <ol><li><svg aria-hidden="true"><use href="#start-icon-mark"/></svg>Mark</li><li><svg aria-hidden="true"><use href="#start-icon-hammer"/></svg>Chase</li><li><svg aria-hidden="true"><use href="#start-icon-box"/></svg>Fit boxes</li><li><svg aria-hidden="true"><use href="#start-icon-trowel"/></svg>Mortar &amp; level</li><li><svg aria-hidden="true"><use href="#start-icon-pvc"/></svg>Route PVC</li></ol>
         </div>
-        <div class="crew-choice" role="group" aria-labelledby="crewTitle">
-          <strong id="crewTitle">Apprentices</strong>
-          <div id="crewSelect"><button data-crew="0" aria-label="0 apprentices" aria-pressed="false">0</button><button data-crew="1" aria-label="1 apprentice" aria-pressed="true"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>1</button><button data-crew="2" aria-label="2 apprentices" aria-pressed="false"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>2</button><button data-crew="3" aria-label="3 apprentices" aria-pressed="false"><svg aria-hidden="true"><use href="#start-icon-worker"/></svg>3</button></div>
-          <output id="crewTotal" aria-live="polite">1 apprentice</output>
-        </div>
       </section>
       <section class="plans">
         <h2>02 / Site plans</h2>
@@ -58,11 +77,11 @@
         <h2>03 / Inspect &amp; setup</h2>
         <div class="options">
           <button id="models"><svg aria-hidden="true"><use href="#start-icon-backbox"/></svg>3D models</button>
-          <button id="settings"><svg aria-hidden="true"><use href="#start-icon-wrench"/></svg>Settings</button>
+          <button id="settings" aria-controls="crewPlan"><svg aria-hidden="true"><use href="#start-icon-wrench"/></svg>Settings</button>
         </div>
       </section>
     </div>
-    <footer><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button><button class="audio">Sound on</button></footer>
+    <footer><button id="switchRoom">Finished house</button><button id="resume" hidden>Load saved shift</button><button id="help">Controls</button></footer>
   </div>
 </section>
 <div id="viewer" hidden></div>
@@ -70,26 +89,29 @@
 <section id="hud" hidden aria-label="Site controls">
   <div id="walk" aria-label="Move"><i></i></div>
   <nav id="dock" aria-label="Site panels">
-    <button id="order" aria-label="Work details" aria-expanded="false" aria-controls="briefing" title="Work details (Tab)">
-      <svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM8 12h8M8 16h5"/></svg><span>Work</span><kbd>Tab</kbd>
-    </button>
-    <button id="case" aria-label="Tools" aria-expanded="false" aria-controls="sheet" title="Tool case (Q)">
+    <button id="case" aria-label="Tools" aria-expanded="false" aria-controls="toolCase" title="Open toolbox (Q)">
       <svg viewBox="0 0 24 24"><path d="M8 7V4h8v3M3 7h18v13H3zM3 12h18M8 11v3m8-3v3"/></svg><span>Tools</span><kbd>Q</kbd>
     </button>
-    <button id="crewOrders" aria-label="Crew assignments" aria-expanded="false" aria-controls="sheet" title="Crew assignments (J)">
-      <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 19v-1a7 5 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 5"/></svg><span>Crew</span><kbd>J</kbd><b id="crewCountBadge" hidden></b>
+    <button id="crewOrders" aria-label="Clipboard" aria-expanded="false" aria-controls="crewPlan" title="Work (Tab) · Crew (Shift+Q)">
+      <svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM8 12l2 2 5-5M8 17h8"/></svg><span>Clipboard</span><kbd>Tab</kbd>
     </button>
-    <button id="pause" aria-label="Pause" aria-controls="sheet" aria-expanded="false" title="Pause (P)">
-      <svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3"/></svg><span>Pause</span><kbd>P</kbd>
+    <button id="openSettings" aria-label="Settings" aria-controls="crewPlan" aria-expanded="false" title="Open settings (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg><span>Settings</span><kbd>Esc</kbd>
     </button>
+    <template id="taskIcons">
+      <svg data-task="chisel" viewBox="0 0 24 24"><path d="m3 19 9-9 3 3-9 9zM8 6l4-4 9 9-4 4zM3 9h3M5 4l1 1m13 13 2 2m-6-2v3"/></svg>
+      <svg data-task="mix" viewBox="0 0 24 24"><path d="m4 10 2 11h12l2-11H4zM9 10V3l3-1 1 8m-5 5c2-2 5 2 8 0M3 10h18"/></svg>
+      <svg data-task="bend" viewBox="0 0 24 24"><path d="M4 20v-8a8 8 0 0 1 8-8h8v6h-8a2 2 0 0 0-2 2v8zM3 20h8M20 3v8M4 15h6m5-5V4"/></svg>
+    </template>
   </nav>
   <div id="dispatch">
-    <button id="paintMode" hidden title="Switch between a free line, a single box and a double box (N)">
+    <button id="floorMode" hidden title="Cycle wall, floor and apprentice PVC (N)">
+      <svg viewBox="0 0 24 24"><path d="M3 4v9a5 5 0 0 0 5 5h8a5 5 0 0 0 5-5V4M1 4h4m14 0h4M1 21h22"/></svg>
+      <span id="floorLabel">Wall PVC</span><kbd>N</kbd>
+    </button>
+    <button id="paintMode" hidden title="Cycle line, 1G, 2G and DB-01 (N)">
       <svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM7 7h10v10H7zM3 12h4m10 0h4"/></svg>
       <span id="paintLabel">Mark box</span><kbd>N</kbd>
-    </button>
-    <button id="assignSpray" hidden title="Assign the latest box or line, including connected marks (K)" aria-label="Assign spray marks to an apprentice">
-      <svg viewBox="0 0 24 24"><path d="M4 20 14 10m-3-3 6 6 4-4-6-6h-5l-4 4z"/></svg>Assign spray<kbd>K</kbd>
     </button>
     <button id="observe" hidden>Pick up tools</button>
     <button id="returnSite" hidden>Back to site</button>
@@ -104,25 +126,9 @@
     <svg viewBox="0 0 24 24"><path d="m6 7 6 5 6-5M6 13l6 5 6-5"/></svg><kbd>U</kbd>
   </button>
 </section>
-<aside id="panel" hidden>
+<section id="panel" hidden role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
   <button id="fold" aria-label="Close panel" title="Return to work">×</button>
   <div id="sheet"></div>
-  <section id="briefing" hidden>
-    <div class="over">On site</div><h2>Work details</h2>
-    <div class="part">
-      <div class="over" id="phase"></div><h3 id="next"></h3>
-      <p id="instruction"></p><div class="track"><div id="bar"></div></div>
-      <button id="focusJob">Find work point <kbd>T</kbd></button>
-    </div>
-    <div class="part"><div class="over">In hand</div><h3 id="toolName"></h3>
-      <div id="setting"></div><p id="feedback"></p>
-      <button id="showPlan">Show work guides <kbd>H</kbd></button>
-    </div>
-    <div class="part"><div class="over">Crew</div><p id="crewStatus"></p>
-      <button id="workTeam">Crew assignments <kbd>J</kbd></button>
-    </div>
-    <button class="primary" id="workResume">Resume work</button>
-  </section>
-</aside>
+</section>
 <section id="editor" hidden></section>
-</main><script type="module" src="./main.ts"></script></body></html>
+</main></body></html>

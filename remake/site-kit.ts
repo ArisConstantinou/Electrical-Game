@@ -2,8 +2,10 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
+import type {Solid} from './plan'
+export type {Solid} from './plan'
+
 export const assets = import.meta.env.BASE_URL + 'assets/'
-export type Solid = { x: number; z: number; w: number; d: number; top: number }
 export type Point = [number, number, number]
 export type PieceBounds={box:T.Box3,start:number,end:number}
 export function sequence(seed: number) {

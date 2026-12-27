@@ -1,24 +1,33 @@
-/* The canvas, tool shelf and expanded panel occupy separate grid cells.
-   Only the optional sight is positioned inside the camera viewport. */
+/* The world keeps its full width under the toolbox, paper and dialogs. */
 #scene {position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
 #view {position:absolute}
 #reticle {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none;width:5px;height:5px;border-radius:50%;background:white;box-shadow:0 0 0 1px #19252299}
+#siteActions {position:absolute;inset:auto 10px 5% 10px;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;pointer-events:none}
+#siteActions button {min-height:38px;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #fff4;border-radius:7px;background:#10231fed;color:#fff;font:600 14px "Segoe UI",sans-serif;pointer-events:auto}
+#siteActions kbd {color:#ffdc54;font:bold 14px Consolas,monospace}
+#siteActions button:hover {border-color:#ffdc54}
+#siteActions #ladderAction {touch-action:none;user-select:none;-webkit-touch-callout:none}
+#siteActions #ladderAction.blocked {background:#601f1bf5;border-color:#ff816f;color:#fff4ed}
+#siteActions #ladderAction.blocked kbd {color:#ffd2c9}
+@media(any-pointer:coarse){
+  #siteActions.touchLoad {display:none}
+  #siteActions button {min-height:44px}
+  #siteActions kbd {display:none}
+}
 #app.onsite {
   --orange:#ffdb43;--ink:#172a27;--line:#ffffff24;
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;
   background:#12211f
 }
 .onsite #scene {grid-area:1/1}
-.onsite #panel,.onsite #hud {position:relative;inset:auto;width:auto;height:auto;min-width:0;min-height:0}
-.onsite #panel {
-  grid-area:1/2;width:clamp(332px,29vw,420px);display:block;
-  padding:0;background:#172b28;border-left:1px solid var(--line);backdrop-filter:none;
+.onsite #hud {position:relative;inset:auto;width:auto;height:auto;min-width:0;min-height:0}
+.onsite #panel {z-index:5;isolation:isolate;background:#06151078;backdrop-filter:blur(4px)}
+.onsite #sheet {
+  width:min(540px,100%);max-height:min(90dvh,100%);padding:26px;
+  background:#172b28;border:1px solid #76928673;border-radius:14px;
+  box-shadow:0 12px 48px #07141273;scrollbar-color:#506761 #172b28
 }
-.onsite #sheet,.onsite #briefing {
-  padding:25px 22px 24px;overflow:auto;touch-action:pan-y;
-  height:100%;max-height:none;background:none;border:0;border-radius:0;scrollbar-color:#506761 #172b28
-}
-.onsite #sheet>.over,.onsite #briefing>.over {margin-right:38px;color:#c2d6c9;font:700 11px/1.4 Bahnschrift,Arial,sans-serif;letter-spacing:.13em}
+.onsite #sheet>.over {margin-right:38px;color:#c2d6c9;font:700 11px/1.4 Bahnschrift,Arial,sans-serif;letter-spacing:.13em}
 .onsite #panel h2 {margin:8px 18px 22px 0;font:700 29px/1.05 Bahnschrift,Arial,sans-serif;letter-spacing:-.03em}
 .onsite #panel p {font-size:14px;color:#c6d6d1;line-height:1.55}
 .onsite #panel button,.onsite #panel select {border-radius:7px;background:#243d38;font-size:14px}
@@ -26,8 +35,9 @@
 .onsite #panel button:hover {border-color:#ffdf62}
 .onsite #panel .actions {margin-top:15px;gap:8px}
 .onsite #panel .actions button {padding:9px;min-width:0;white-space:normal;flex:auto;justify-content:center}
-#fold {position:absolute;right:13px;top:10px;z-index:1;min-width:40px;padding:0}
-.onsite #panel #fold {font:23px Arial,sans-serif;background:#172b28}
+.onsite #panel #fold {position:absolute;right:16px;top:14px;z-index:1;min-width:40px;padding:0;font:23px Arial,sans-serif;background:#172b28}
+.onsite #panel {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.onsite #sheet {position:relative}
 #app:not(.onsite) #fold {display:none}
 .onsite #panel .toolgrid {grid-template-columns:repeat(2,minmax(0,1fr))}
 .onsite #panel .toolgrid button {padding:11px 12px}
@@ -37,19 +47,10 @@
 .onsite #panel .rows input[type=checkbox] {width:18px;height:18px}
 .onsite #panel .rows kbd {font-size:12px;text-align:right}
 .onsite #panel .ordersList select {padding:6px;max-width:45%}
-.onsite #panel .crewStaff {background:#0e221e}
-.onsite #panel .crewStaff b {color:#ffd947}
 #roster {white-space:pre-line;font-size:13px;line-height:1.55;margin-top:6px;color:#d4e5db}
 #sprayTasks:empty {display:none}
 #sprayTasks button {padding:6px 12px}
-.onsite #panel #sendCrew {width:100%;margin-top:13px}
-#briefing .part {border-top:1px solid var(--line);padding:17px 0 20px}
-#briefing h3 {margin:5px 0;font-size:20px}
-#briefing .part button {display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px}
-#briefing #crewStatus {white-space:pre-line}
-#workResume,#teamResume,#panel #return {width:100%}
-.track {background:#ffffff20;height:5px;border-radius:3px;overflow:hidden;margin:12px 0 17px}
-#bar {background:var(--orange);height:100%}
+#teamResume,#panel #return {width:100%}
 .onsite #hud {
   grid-area:2/1/3/-1;display:flex;align-items:center;gap:12px;
   padding:4px max(10px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
@@ -61,13 +62,10 @@
 #message {order:-1;color:#e4e6d9;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #hud button {display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px;border:1px solid transparent;border-radius:6px;white-space:nowrap;background:transparent}
 #hud svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#hud kbd,#briefing kbd {display:inline-block;font:600 11px/1.2 Consolas,monospace;text-transform:uppercase;letter-spacing:.03em;padding:3px 5px;border:1px solid #ffffff40;border-radius:4px;color:#c3d1c9}
+#hud kbd {display:inline-block;font:600 11px/1.2 Consolas,monospace;text-transform:uppercase;letter-spacing:.03em;padding:3px 5px;border:1px solid #ffffff40;border-radius:4px;color:#c3d1c9}
 #hud button:hover,#hud button:focus-visible {background:#30483f;outline:1px solid #7d9788}
 #hud button[aria-expanded=true],#touch button.on {background:#30483f;color:#ffdf62}
-#hud #assignSpray,#touch #use {color:var(--ink);background:var(--orange);font-weight:700}
-#hud #assignSpray {flex-shrink:0}
-#hud #assignSpray kbd {border-color:#172a2755;color:inherit}
-#crewCountBadge {font-size:12px;color:#fff4bb}
+#touch #use {color:var(--ink);background:var(--orange);font-weight:700}
 #hud #hideDock {border-left:1px solid var(--line);border-radius:0;padding:4px 7px 4px 14px;color:#bdcfc3}
 #charge {position:relative;width:min(180px,100%);height:9px;border-radius:9px;background:linear-gradient(90deg,#46615d 42%,#9ddb82 42% 58%,#46615d 58%)}
 #charge i {position:absolute;width:3px;height:17px;background:white;top:-4px;left:0}
@@ -76,8 +74,7 @@
   #hud button {min-width:44px;padding:5px 9px;gap:5px}
   #hud kbd,#hud #hideDock {display:none}
   .onsite #hud {gap:6px}
-  .onsite #panel {width:clamp(306px,45vw,360px)}
-  .onsite #sheet,.onsite #briefing {padding:21px 16px}
+  .onsite #sheet {padding:21px 16px}
 }
 @media (any-pointer:coarse){
   .onsite #hud {min-height:78px}
@@ -89,14 +86,14 @@
   #hud #touch button.on {background:#527967}
   #hud #touch #jump {font-size:21px}
   .onsite.open #walk,.onsite.open #touch {display:none}
+  .onsite.open #hud {min-height:50px}
   #hud #dock button {flex-direction:column;gap:3px;font-size:12px}
 }
 @media (max-width:800px){
-  #hud #dock button span,#hud #crewCountBadge {display:none}
-  #hud #dock button {width:44px;padding:0}
+  #hud #dock button span {display:none}
+  #hud #dock button {width:44px;min-height:44px;padding:0}
   #hud #dispatch {gap:4px}
   #hud #dispatch button {font-size:12px}
-  #hud #assignSpray svg {display:none}
   #hud #message {font-size:12px;white-space:normal;line-height:1.3;max-height:3.9em}
 }
 @media (max-width:675px) {
@@ -105,24 +102,28 @@
   #dispatch {order:-1;flex:0 1 calc(100% - 184px)}
   #dispatch:has(>button:not([hidden])) #message {display:none}
   #hud #dispatch button {padding:5px;font-size:12px;white-space:normal}
-  #hud #dispatch #assignSpray {max-width:100%}
   #hud #touch button {font-size:12px;padding:4px}
   #walk {margin-left:3px}
-  .onsite #panel {width:min(100vw,360px)}
-}
-@media (max-width:520px) {
-  .onsite.open {grid-template-columns:1fr}
-  .onsite.open #scene {visibility:hidden}
-  .onsite.open #panel {width:100%;grid-area:1/1}
 }
 
-#hud #paintMode {background:#294239;border-color:#789886;flex:none}
-#hud #paintMode[aria-pressed=true] {background:#ffdb43;color:#172a27;border-color:#ffdb43}
-#paintMode[aria-pressed=true] kbd {color:#172a27;border-color:#172a2766}
-#panel .crewStaff label.autoAssign {margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
-#panel #autoSpray {width:19px;height:19px}
+/* Short landscape views need the full page height. The case and all
+   sheets have their own close controls and remain touch navigable. */
+@media(max-height:520px){
+  .onsite.open #hud:has(:is(#crewOrders,#case,#openSettings)[aria-expanded=true]) {display:none}
+}
+#hud :is(#paintMode,#floorMode) {background:#294239;border-color:#789886;flex:none}
 @media (max-width:900px),(any-pointer:coarse){
-  #hud #paintMode svg {display:none}
+  #hud #dispatch #floorMode {font-size:12px;min-height:44px}
+  #hud #dispatch:has(>#floorMode:not([hidden])) #message:not([hidden]){
+    display:block;position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    max-width:80vw;width:max-content;background:#142521ed;border-radius:6px;padding:7px 12px;
+    font-size:14px;white-space:normal;pointer-events:none;max-height:none;text-align:center
+  }
+}
+#hud :is(#paintMode,#floorMode)[aria-pressed=true] {background:#ffdb43;color:#172a27;border-color:#ffdb43}
+:is(#paintMode,#floorMode)[aria-pressed=true] kbd {color:#172a27;border-color:#172a2766}
+@media (max-width:900px),(any-pointer:coarse){
+  #hud :is(#paintMode,#floorMode) svg {display:none}
   #hud #dispatch button {white-space:normal;flex-shrink:1;min-width:0}
   #hud #dispatch:has(>button:not([hidden])) #message {display:none}
 }

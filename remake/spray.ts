@@ -7,6 +7,28 @@ type Dab=Stroke & {run:number,back:boolean}
 export const sprayCapacity=2048
 const lift=.003
 
+// The spray tool and the clipboard project the same case stencil. Staging
+// the dabs first lets a complete drawing be checked before live paint moves.
+export function boxStencil(wall:Wall,back:boolean,x:number,y:number,gang:1|2,color:number,run:number){
+  const half=gang===1?.037:.072,dabs:Dab[]=[]
+  const ink=color===0xf75722?0xffbe15:color===0x008cd7?0x00c5ff:color
+  const dot=(u:number,v:number,center=false)=>{
+    const d=wall.body.contactDepth(u,v,back)
+    const plaster=back?0:wall.frontAt?.(u,v)??0
+    const z=plaster>0?plaster:back?d-wall.spec.depth:-d
+    if(!Number.isFinite(z))return
+    dabs.push({id:wall.spec.id,x:u,y:v,z:z+(back?-lift:lift),r:center?.008:.006,color:ink,run,back,...(center?{gang}:{})})
+  }
+  dot(x,y,true)
+  if(!dabs.length)return dabs
+  const nx=Math.ceil(half*2/.0045),ny=17
+  for(const side of [-1,1]){
+    for(let i=0;i<=nx;i++)dot(x+(2*i/nx-1)*half,y+side*.037)
+    for(let j=1;j<ny;j++)dot(x+side*half,y+(2*j/ny-1)*.037)
+  }
+  return dabs
+}
+
 // Keep the chronological array for shift saves and route selection. One GPU
 // instance per dab shares its geometry and material across wall rotations.
 export class SprayPaint {
@@ -19,7 +41,16 @@ export class SprayPaint {
   private matrix=new T.Matrix4()
   private color=new T.Color()
 
+  // Make both linear reflection and screen programs available to the
+  // loading pass. No instances are submitted before the first dab.
+  constructor(private readonly preview=false){
+    this.mesh=this.batch()
+    this.mesh.visible=false
+  }
+
   private released:number[]=[]
+  allocateRun(){return this.next++}
+  commitRun(run:number){this.end();this.reserve(run);this.released.push(run)}
   takeReleased(){
     if(!this.released.length)return
     return this.released.splice(0)
@@ -30,28 +61,14 @@ export class SprayPaint {
   }
   stamp(hit:Aim,gang:1|2,color:number){
     const {wall,back,local:{x,y}}=hit,half=gang===1?.037:.072
-    const {width,height,id}=wall.spec
+    const {width,height}=wall.spec
     if(Math.abs(x)+half+.004>width/2||y<.042||y>height-.042)return false
     this.end()
     const run=this.next++
     this.reserve(run)
-    // Fluorescent paint keeps the narrow stencil legible on sunlit clay.
-    const ink=color===0xf75722?0xffbe15:color===0x008cd7?0x00c5ff:color
-    const dot=(u:number,v:number,center=false)=>{
-      const d=wall.body.contactDepth(u,v,back)
-      const plaster=back?0:wall.frontAt?.(u,v)??0
-      const z=plaster>0?plaster:back?d-wall.spec.depth:-d
-      if(!Number.isFinite(z))return
-      this.append({id,x:u,y:v,z:z+(back?-lift:lift),r:center?.008:.006,color:ink,run,back,...(center?{gang}:{})},wall)
-    }
-    const before=this.paint.length,revision=this.revision
-    dot(x,y,true)
-    if(this.revision===revision&&this.paint.length===before)return false
-    const nx=Math.ceil(half*2/.0045),ny=17
-    for(const side of [-1,1]){
-      for(let i=0;i<=nx;i++)dot(x+(2*i/nx-1)*half,y+side*.037)
-      for(let j=1;j<ny;j++)dot(x+side*half,y+(2*j/ny-1)*.037)
-    }
+    const marks=boxStencil(wall,back,x,y,gang,color,run)
+    if(!marks.length||this.preview&&this.paint.length+marks.length>sprayCapacity)return false
+    for(const dab of marks)this.append(dab,wall)
     this.released.push(run)
     return true
   }
@@ -89,10 +106,15 @@ export class SprayPaint {
     const {wall,local:p,back}=hit,id=wall.spec.id,prev=this.last
     const gap=prev&&prev.id===id&&prev.back===back&&prev.color===color?Math.hypot(p.x-prev.x,p.y-prev.y):Infinity
     if(gap<.007)return
-    const start=gap<.32?prev:undefined
+    // A fast horizontal sweep may cover more than 32 cm between frames.
+    // Preserve the single trigger stroke until release, lost contact or
+    // a change of wall face. Intermediate dabs are projected below.
+    const start=Number.isFinite(gap)?prev:undefined
     const n=start?Math.ceil(gap/.011):1
     if(!start)this.end()
     for(let i=1;i<=n;i++){
+      // A pending order must never silently evict an earlier order's paint.
+      if(this.preview&&this.paint.length===sprayCapacity)return
       const x=start?start.x+(p.x-start.x)*i/n:p.x
       const y=start?start.y+(p.y-start.y)*i/n:p.y
       let z=p.z
@@ -117,9 +139,10 @@ export class SprayPaint {
     m.name='Spray · wall markings'
     m.count=0
     m.raycast=()=>{}
-    m.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    // Submit edits from dirty() only, including across reflection passes.
+    m.instanceMatrix.setUsage(T.StreamDrawUsage)
     m.setColorAt(0,this.color)
-    m.instanceColor!.setUsage(T.DynamicDrawUsage)
+    m.instanceColor!.setUsage(T.StreamDrawUsage)
     // Dabs span different walls, so the first dab's bounds cannot be reused.
     m.frustumCulled=false
     m.boundingSphere=new T.Sphere(new T.Vector3(),Infinity)
@@ -160,7 +183,10 @@ export class SprayPaint {
   }
   cut(hit:Aim,r:number){
     const {wall,local,back}=hit,r2=(r+.009)**2
-    this.erase(dab=>dab.id===wall.spec.id&&dab.back===back&&(dab.x-local.x)**2+(dab.y-local.y)**2<r2)
+    // A simultaneous strike must not remove a corner from a stroke before
+    // its ordered trace can be captured on release.
+    const drawing=this.last?.run
+    this.erase(dab=>dab.run!==drawing&&dab.id===wall.spec.id&&dab.back===back&&(dab.x-local.x)**2+(dab.y-local.y)**2<r2)
   }
   private erase(remove:(dab:Dab)=>boolean){
     const m=this.mesh

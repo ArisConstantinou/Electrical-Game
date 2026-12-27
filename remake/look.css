@@ -1,0 +1,28 @@
+#lookDock {display:flex;align-items:center;gap:8px;flex-shrink:0}
+.lookBar {display:flex;gap:2px;border-radius:9px;padding:3px;border:1px solid #9db8a34d;background:#0e1c1a}
+#hud .lookBar button,#panel .lookBar button {
+  display:flex;align-items:center;justify-content:center;flex:1;gap:7px;
+  min-height:32px;padding:5px 11px;background:transparent;color:#becdc6;
+  border:1px solid transparent;border-radius:6px;font-size:13px;font-weight:600
+}
+#hud .lookBar button:hover,#panel .lookBar button:hover {background:#29473f;color:#fff}
+#hud .lookBar button[aria-pressed=true],#panel .lookBar button[aria-pressed=true] {
+  background:#d3e2d9;color:#162c27
+}
+#hud .lookBar [data-look=canyon][aria-pressed=true],#panel .lookBar [data-look=canyon][aria-pressed=true] {
+  background:#ffc36a;color:#361f11
+}
+#hud .lookBar svg,#panel .lookBar svg {
+  width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round
+}
+.lookSettings {padding-bottom:8px;border-bottom:1px solid #ffffff25}
+#panel .lookSettings .lookBar button {font-size:14px;min-height:39px;padding-inline:5px}
+.lookSettings label {display:flex;align-items:center;justify-content:space-between;margin:11px 1px 0;font-size:14px}
+#lookValue {font-variant-numeric:tabular-nums;color:#ffca81}
+#canyonAmount {width:100%;max-width:none;display:block;margin:0;height:26px;accent-color:#ffc36a;cursor:pointer}
+.onsite.open #lookDock {display:none}
+@media (max-width:1090px),(any-pointer:coarse){
+  #lookDock {display:none}
+  #panel .lookSettings .lookBar button {min-height:44px}
+  #canyonAmount {height:35px}
+}

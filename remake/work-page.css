@@ -1,0 +1,93 @@
+#crewPlan.cp-work .wp-body {display:flex;flex-direction:column;gap:0;scroll-padding:5px;padding-block:2px 3px}
+#crewPlan.cp-work .wp-body>* {flex-shrink:0}
+#crewPlan.cp-work :is(.wp-summary,.wp-task,.wp-month,.wp-tool>div) {
+  display:flex;align-items:center;justify-content:space-between;gap:8px
+}
+#crewPlan.cp-work .wp-summary {padding:10px 0 7px;font-size:15px}
+#crewPlan.cp-work .wp-summary span {font-size:13px;color:var(--muted)}
+#crewPlan.cp-work .wp-summary em {font-size:15px;margin-left:4px}
+#crewPlan.cp-work .wp-meter {height:5px;background:#3659562e}
+#crewPlan.cp-work .wp-meter span {display:block;height:100%;background:#28635c}
+#crewPlan.cp-work .wp-period {display:grid;grid-template-columns:.65fr .85fr 1.15fr 1.25fr;gap:4px;margin:15px 0 6px}
+#crewPlan.cp-work :is(.wp-period,.wp-quick,.wp-month,.wp-grid) button {
+  justify-content:center;padding:6px 3px;white-space:nowrap;gap:4px
+}
+#crewPlan.cp-work :is(.wp-period,.wp-grid) button[aria-pressed=true] {
+  background:var(--ink);border-color:var(--ink);color:#fff9e7
+}
+#crewPlan.cp-work .wp-row {
+  display:grid;grid-template-columns:minmax(0,1fr) 28%;gap:7px;align-items:center;
+  padding:4px 0;border-bottom:1px solid var(--edge)
+}
+#crewPlan.cp-work .wp-point {
+  font-size:16px;text-align:left;justify-content:space-between;gap:3px;min-height:56px;
+  border:0;border-left:3px solid transparent;border-radius:0;background-color:transparent;padding:6px 9px
+}
+#crewPlan.cp-work .wp-point[aria-pressed=true] {border-left-color:var(--ink);background-color:#7ca59836}
+#crewPlan.cp-work .wp-point:is(:hover,:focus) {background-color:#efd28b82}
+#crewPlan.cp-work .wp-point em {font-size:14px}
+#crewPlan.cp-work .wp-point strong {font-weight:600;line-height:1.05}
+#crewPlan.cp-work .wp-point small {font-size:12px}
+#crewPlan.cp-work .wp-date {font-variant-numeric:tabular-nums}
+#crewPlan.cp-work .wp-date {gap:5px;padding:7px 3px;justify-content:center;line-height:1.15}
+#crewPlan.cp-work .wp-date svg {width:17px;height:17px}
+#crewPlan.cp-work .wp-next {padding:7px 2px 6px}
+#crewPlan.cp-work .wp-task {margin:6px 0 4px}
+#crewPlan.cp-work .wp-task strong {font-size:19px;line-height:1.1}
+#crewPlan.cp-work .wp-task em {white-space:nowrap}
+#crewPlan.cp-work .wp-next p {margin:4px 0 10px}
+#crewPlan.cp-work .wp-empty {padding:23px 10px;text-align:center;border-bottom:1px solid var(--edge)}
+#crewPlan.cp-work .wp-empty>button {margin:auto}
+#crewPlan.cp-work .wp-tool {padding:8px 12px;margin:5px 1px 3px;background:#e6d4a857;border-left:3px solid #aa6b2c}
+#crewPlan.cp-work .wp-tool>div {justify-content:start;gap:10px}
+#crewPlan.cp-work .wp-tool b {font:700 12px var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+#crewPlan.cp-work .wp-tool [data-readout]:not(:empty) {color:var(--ink);font-weight:600}
+#crewPlan.cp-work footer button {white-space:nowrap;gap:7px}
+#crewPlan.cp-work footer [data-work=back] {flex:none}
+#crewPlan.cp-work footer small {margin:0 auto}
+#crewPlan.cp-work button:disabled {color:#797969;border-color:#5365583e;background-color:transparent}
+#crewPlan.cp-work .wp-quick {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding-top:5px}
+#crewPlan.cp-work .wp-month {margin:15px 0 7px;border-top:1px solid var(--edge);padding-top:10px}
+#crewPlan.cp-work .wp-month button {width:44px}
+#crewPlan.cp-work .wp-month strong {font-size:19px}
+#crewPlan.cp-work .wp-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:3px}
+#crewPlan.cp-work .wp-grid b {padding:6px 0;text-align:center;font:700 13px var(--mono);color:var(--muted)}
+#crewPlan.cp-work .wp-day {font-size:16px;min-height:40px}
+#crewPlan.cp-work .wp-day[aria-current] {border:2px solid #a85810;background-color:#f6dfa3}
+@media(max-width:470px){
+  #crewPlan.cp-work .wp-body {padding-right:17px}
+  #crewPlan.cp-work .wp-period button {font-size:12px}
+  #crewPlan.cp-work .wp-summary {font-size:13px}
+  #crewPlan.cp-work .wp-summary span {font-size:12px}
+  #crewPlan.cp-work .wp-row {gap:5px;grid-template-columns:minmax(0,1fr) 29%}
+  #crewPlan.cp-work .wp-point {padding:6px;font-size:15px}
+  #crewPlan.cp-work .wp-point small {font-size:12px}
+  #crewPlan.cp-work .wp-date {font-size:13px}
+  #crewPlan.cp-work .wp-grid {gap:4px}
+  #crewPlan.cp-work footer button {font-size:13px;gap:4px;padding-inline:5px}
+}
+@media(max-width:395px){
+  #crewPlan.cp-work .wp-date svg,#crewPlan.cp-work footer kbd {display:none}
+  #crewPlan.cp-work .wp-summary {flex-wrap:wrap}
+  #crewPlan.cp-work .wp-period {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #crewPlan.cp-work .wp-point {font-size:14px;padding:5px}
+  #crewPlan.cp-work .wp-point small {font-size:11px}
+  #crewPlan.cp-work .wp-point em {font-size:12px}
+  #crewPlan.cp-work .wp-task strong {font-size:16px}
+  #crewPlan.cp-work .wp-quick button {font-size:12px}
+}
+@media(max-height:680px){
+  #crewPlan.cp-work .wp-period {margin:8px 0 2px}
+  #crewPlan.cp-work .wp-row {padding:3px 0}
+  #crewPlan.cp-work .wp-next {padding-block:3px}
+  #crewPlan.cp-work .wp-tool {padding-block:6px}
+}
+@media(max-height:500px){
+  #crewPlan.cp-work .wp-body {padding-right:12px}
+  #crewPlan.cp-work .wp-point {min-height:44px;padding-block:4px}
+  #crewPlan.cp-work .wp-period {margin:4px 0}
+  #crewPlan.cp-work .wp-summary {padding:3px 0 5px}
+  #crewPlan.cp-work .wp-row {padding:2px 0}
+  #crewPlan.cp-work .cp-section {margin-block:5px}
+  #crewPlan.cp-work .wp-next {padding-bottom:0}
+}

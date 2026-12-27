@@ -1,0 +1,112 @@
+/* Keep the sheet's header and actions pinned. The body is also the only
+   scrolling and clipping rectangle used by the printed clipboard. */
+#crewPlan.cp-settings .cp-body {
+  --control:32px;--tick:30px;--action:32px;
+  padding-block:2px 6px;font-size:14px
+}
+#crewPlan.cp-settings .cp-body.sp-home {--control:38px;--tick:38px}
+#crewPlan.cp-settings [data-settings-close] {justify-content:center;min-width:36px;min-height:36px}
+#crewPlan.cp-settings .cp-section {margin:8px 0 4px;line-height:1.15}
+#crewPlan.cp-settings .cp-section:first-child {margin-top:4px}
+#crewPlan.cp-settings .cp-section b {color:var(--accent)}
+#crewPlan.cp-settings .cp-section kbd {padding-block:1px}
+#crewPlan.cp-settings .sp-home .cp-section {margin-block:14px 6px}
+
+#crewPlan.cp-settings :is(.lookSettings,.sp-range) {
+  display:grid;grid-template-columns:max(162px,43%) minmax(0,1fr);align-items:center;
+  column-gap:14px;padding:0;border-bottom:1px solid var(--edge)
+}
+#crewPlan.cp-settings .lookBar {
+  grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;
+  border:0;background:transparent;padding:0;margin:0 0 3px
+}
+#crewPlan.cp-settings .lookBar button {
+  justify-content:center;gap:7px;min-height:var(--control);padding:4px;
+  background:#fff9e885;border:1px solid #395c596b
+}
+#crewPlan.cp-settings .lookBar svg {width:18px;height:18px}
+#crewPlan.cp-settings .lookBar button:is(:hover,:focus) {background:#f5dc9a}
+#crewPlan.cp-settings .lookBar button[aria-pressed=true] {
+  background:var(--ink);border-color:var(--ink);color:#fff9e5
+}
+#crewPlan.cp-settings .lookBar [data-look=canyon][aria-pressed=true] {
+  background:#f0bb58;border-color:#a56522;color:#482908
+}
+#crewPlan.cp-settings :is(.lookSettings,.sp-range) label {
+  display:flex;align-items:center;justify-content:space-between;gap:4px;margin:0;
+  color:var(--ink);font-weight:600;line-height:1.15;cursor:pointer
+}
+#crewPlan.cp-settings output {
+  color:var(--accent);font:700 14px/1.2 var(--mono);letter-spacing:-.03em;white-space:nowrap
+}
+
+/* The 16px thumb centres the printed mark 8px from each end at the stops. */
+#crewPlan.cp-settings input[type=range] {
+  display:block;appearance:none;width:100%;min-width:0;max-width:none;height:var(--control);
+  padding:0;border:0;margin:0;background:transparent;accent-color:var(--ink);cursor:pointer;touch-action:pan-y
+}
+#crewPlan.cp-settings input[type=range]::-webkit-slider-runnable-track {
+  height:4px;background:#81998e;border-radius:2px
+}
+#crewPlan.cp-settings input[type=range]::-webkit-slider-thumb {
+  appearance:none;width:16px;height:16px;margin-top:-6px;background:var(--ink);
+  border:2px solid var(--paper);border-radius:50%
+}
+#crewPlan.cp-settings input[type=range]::-moz-range-track {height:4px;background:#81998e;border-radius:2px}
+#crewPlan.cp-settings input[type=range]::-moz-range-thumb {
+  box-sizing:border-box;width:16px;height:16px;background:var(--ink);border:2px solid var(--paper);border-radius:50%
+}
+#crewPlan.cp-settings input:focus-visible {outline:2px solid #a85810;outline-offset:1px}
+#crewPlan.cp-settings .sp-checks,#crewPlan.cp-settings .sp-actions {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px
+}
+#crewPlan.cp-settings .sp-checks label {
+  display:flex;align-items:center;gap:8px;min-height:var(--tick);padding:2px 3px;
+  border-bottom:1px solid var(--edge);font-weight:600;line-height:1.15;cursor:pointer
+}
+#crewPlan.cp-settings .sp-checks label:last-child {grid-column:1/-1}
+#crewPlan.cp-settings .sp-checks label:is(:hover,:focus-within) {background:#f6dfa365}
+#crewPlan.cp-settings .sp-checks input {width:18px;height:18px;flex:none;margin:0;accent-color:var(--ink);cursor:pointer}
+#crewPlan.cp-settings .sp-home .sp-checks {grid-template-columns:1fr}
+#crewPlan.cp-settings .sp-home .sp-checks input {order:1;margin-left:auto}
+#crewPlan.cp-settings .sp-actions {row-gap:4px}
+#crewPlan.cp-settings .sp-actions button {
+  gap:9px;min-height:var(--action);padding:4px 9px;border-radius:3px;
+  font-size:14px;line-height:1.15;text-align:left
+}
+#crewPlan.cp-settings .sp-actions svg {width:17px;height:17px}
+#crewPlan.cp-settings .sp-actions #restart {color:#893e20}
+#crewPlan.cp-settings header #shiftStatus {display:inline-block}
+#crewPlan.cp-settings footer #back {flex:2}
+#crewPlan.cp-settings footer :is(#pauseShift,#tools) {flex:1 0 auto}
+#crewPlan.cp-settings footer #pauseShift {min-width:82px}
+#crewPlan.cp-settings:has(#pauseShift) footer #back {flex:2 1 auto}
+#crewPlan.cp-settings .sp-shortcuts>div {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:6px 0;border-bottom:1px solid var(--edge)
+}
+#crewPlan.cp-settings .sp-shortcuts kbd {white-space:normal;text-align:right;font-size:13px}
+#crewPlan.cp-settings .sp-help p {line-height:1.45;margin:12px 0}
+@media(any-pointer:coarse){
+  #crewPlan.cp-settings .cp-body {--control:38px;--tick:40px;--action:42px}
+  #crewPlan.cp-settings [data-settings-close] {min-height:44px;min-width:44px}
+  #crewPlan.cp-settings footer button {min-height:44px}
+}
+@media(max-width:440px){
+  #crewPlan.cp-settings :is(.lookSettings,.sp-range) {grid-template-columns:minmax(0,1fr);padding-top:6px}
+  #crewPlan.cp-settings .lookBar {margin-bottom:9px}
+  #crewPlan.cp-settings .sp-checks label {gap:6px;padding-inline:0}
+  #crewPlan.cp-settings .sp-actions button {justify-content:center;text-align:center;padding-inline:3px}
+  #crewPlan.cp-settings .sp-actions svg {display:none}
+}
+@media(max-width:350px){
+  #crewPlan.cp-settings footer {gap:5px}
+  #crewPlan.cp-settings footer #pauseShift {min-width:70px}
+  #crewPlan.cp-settings header #shiftStatus {padding-inline:6px}
+  #crewPlan.cp-settings .sp-checks {grid-template-columns:1fr}
+  #crewPlan.cp-settings .sp-actions button {font-size:13px}
+}
+@media(max-height:500px){
+  #crewPlan.cp-settings .sp-home .sp-checks {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #crewPlan.cp-settings .sp-home .cp-section {margin-block:6px 4px}
+}

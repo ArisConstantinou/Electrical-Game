@@ -13,7 +13,7 @@ export function crewCases(){
   scene.add(root);root.updateMatrixWorld(true)
   let ready=false
   const actions=new Set<string>()
-  const crew={direct:(_:number,m:CrewPose|null)=>{if(ready&&m)actions.add(m.action);return ready},
+  const crew={hammerStrike:(_:number,m:CrewPose)=>m.chisel,direct:(_:number,m:CrewPose|null)=>{if(ready&&m)actions.add(m.action);return ready},
     setCount:()=>{},status:()=>ready?'Ready':'Walking',tipWorld:(id:number,v:T.Vector3)=>v.set(id,1.15,-2.42)}
   const world={scene,crew,crewSize:1,plan:initialPlan,walls:[{root,objects,body,spec}],station:{servings:8},
     camera:new T.PerspectiveCamera(),ray:new T.Raycaster(),coat:{chip:()=>false}}

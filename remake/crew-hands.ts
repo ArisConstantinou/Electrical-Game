@@ -1,7 +1,15 @@
 import * as T from 'three'
 import {buildTool,type Grip,type WorkingTool} from './tools'
+import {batchCrewHammer} from './crew-batch'
+import {CrewContact} from './crew-contact'
+import {GloveHull} from './glove-hull'
+import type {ToolClearance} from './tool-clearance'
+import {BendProp} from './bend-stock'
+import {SupplyHose} from './supply-hose'
+import {cutStroke,makePipeCut} from './pipe-cut'
 import {FingerFit} from './grasp'
 import {loosePipe} from './installation'
+import {finishTool} from './tool-finish'
 import {release} from './site-kit'
 import type {CrewPose} from './crew-task'
 import holds from '../src/player/hammerGripPoses.json'
@@ -13,36 +21,63 @@ const {sin,PI}=Math
 // buildTool owns moving pivots and the update closure. Pose one template
 // at a time and copy its transforms into each worker's independent clone.
 // The expensive geometries, printed textures and materials stay shared.
-type Template={tool:WorkingTool,nodes:T.Object3D[],users:number}
+type Template={tool:WorkingTool,nodes:T.Object3D[],users:number,cut?:ReturnType<typeof makePipeCut>}
 const templates=new Map<string,Template>()
-function nodes(root:T.Object3D){
+function nodes(root:T.Object3D,hammer:boolean){
   const list:T.Object3D[]=[]
-  root.traverse(o=>{if(o!==root)list.push(o)})
+  root.traverse(o=>{
+    if(o===root)return
+    if(!hammer||o.userData.hammerActuator)list.push(o)
+    else if(o instanceof T.Mesh){
+      // Static local transforms still inherit their moving parent's pose.
+      o.updateMatrix()
+      o.matrixAutoUpdate=false
+    }
+  })
   return list
 }
 class Prop{
   private source:Template
   private powder?:T.MeshStandardMaterial
+  private hose?:{line:SupplyHose,mesh:T.Mesh,coupling:T.Object3D}
   private nodes:T.Object3D[]
   root:T.Group
   end=new V()
   constructor(readonly id:string){
+    const hammer=id==='hammer'
     let source=templates.get(id)
     if(!source){
       const tool=buildTool(id)
-      templates.set(id,source={tool,nodes:nodes(tool.root),users:0})
+      if(hammer)batchCrewHammer(tool.root)
+      // Build the stock before indexing so each worker has independent
+      // transforms and visibility for the held pipe and falling offcut.
+      const cut=id==='cutter'?makePipeCut(tool):undefined
+      templates.set(id,source={tool,nodes:nodes(tool.root,hammer),users:0,cut})
     }
     source.users++;this.source=source
     this.root=source.tool.root.clone()
     this.root.name='Apprentice / '+id
-    this.nodes=nodes(this.root)
+    this.nodes=nodes(this.root,hammer)
+    if(id==='hose'){
+      const mesh=this.root.getObjectByName('Hose · supply line') as T.Mesh
+      const line=new SupplyHose()
+      mesh.geometry=line.geometry
+      mesh.add(line.shade)
+      this.hose={mesh,line,coupling:this.root.getObjectByName('Hose · free coupling')!}
+    }
     if(id==='shovel'){
       const load=this.root.getObjectByName('Sand · loose grains') as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
       this.powder=load.material=load.material.clone()
     }
   }
   animate(p:CrewPose,pressure:number,time:number){
-    const t=p.phase,{tool,nodes}=this.source
+    const t=p.phase,{tool,nodes,cut}=this.source
+    if(cut){
+      const seconds=t*cutStroke.end
+      tool.root.quaternion.copy(this.root.quaternion)
+      cut(seconds)
+      pressure=smooth(seconds,cutStroke.seated,cutStroke.closed)-smooth(seconds,cutStroke.reopen,.61)
+    }
     const cement=p.action==='cement'||p.action==='tipCement'
     const tipping=p.action==='empty'||p.action==='tipCement'
     const digging=p.action==='scoop'||p.action==='cement'
@@ -53,7 +88,8 @@ class Prop{
       tool:this.id,time,moving:0,crouch:0,use:pressure>.2,pulse:pressure,
       distance:Math.hypot(p.target.x-p.x,p.target.z-p.z),grounded:true,tilt:0,
       roll:this.id==='hammer'?p.angle:0,level:p.angle*(1-pressure),
-      gang:p.gang,placed:false,charge:pressure,bladeWidth:.05,
+      // A point follows the paint. A 20 mm flat bit opens the box recess.
+      gang:p.gang,placed:false,charge:pressure,bladeWidth:p.chisel ? .020 : .05,pointed:p.pointed,
       loaded:toss||p.action==='refill'?t<.7:p.action==='collect'&&t>=.7,
       flick:toss?Math.max(-1,(t-.7)*1.12+.145):-1,
       sand:tipping,dig:digging?smooth(t,.40,.96):0,
@@ -65,12 +101,24 @@ class Prop{
       dst.position.copy(src.position);dst.quaternion.copy(src.quaternion)
       dst.scale.copy(src.scale);dst.visible=src.visible
     }
+    if(this.hose){
+      // Clearance constrains the rigid nozzle. Route the flexible part in
+      // the space below the resulting grip, separately from the housing.
+      this.hose.mesh.visible=false
+      this.hose.coupling.visible=false
+    }
     this.end.copy(tool.end)
     return tool
+  }
+  connect(inlet:T.Vector3){
+    if(!this.hose)return
+    this.hose.line.update(this.root,inlet)
+    this.hose.mesh.visible=true
   }
   dispose(){
     this.root.removeFromParent()
     this.powder?.dispose()
+    this.hose?.line.dispose()
     if(--this.source.users===0){
       release(this.source.tool.root)
       templates.delete(this.id)
@@ -92,6 +140,7 @@ class Reach{
   private foreNeutral:T.Quaternion
   private idleUpper=new Q()
   private idleFore=new Q()
+  private lastClavicle=new Q()
   private lastUpper=new Q()
   private lastFore=new Q()
   private lastHand=new Q()
@@ -114,8 +163,11 @@ class Reach{
   private side:number
   private engaged=false
   private twist=0
+  private raise=0
   private active=''
+  readonly glove:GloveHull[]
   constructor(model:T.Object3D,private name:'R'|'L'){
+    this.glove=[new GloveHull(model,name)]
     const bone=(id:string)=>model.getObjectByName(id+name) as T.Bone
     this.side=name==='R'?1:-1
     this.clavicle=bone('clavicle');this.base=this.clavicle.quaternion.clone()
@@ -171,12 +223,21 @@ class Reach{
     this.socketAt(prop,g,this.twist)
     // Rotate the collarbone in its bind frame to reach the wall. The
     // shoulder remains on the original clavicle arc, even while kneeling.
-    this.ray.subVectors(this.wrist,this.shoulder).applyQuaternion(this.parent)
-    const excess=this.ray.length()-this.upperLength-this.foreLength+.034
-    if(excess>0){
+    this.ray.subVectors(this.wrist,this.shoulder)
+    // Each shoulder starts to lift as its own palm passes chest level.
+    // The hand on a high auxiliary handle leads the trigger hand. Combine
+    // this with forward reach on one clavicle arc, keeping both link
+    // lengths and leaving the final prop constraint in charge of contact.
+    this.raise=damp(this.raise,smooth(this.ray.y,-.045,.39),16,dt)
+    const excess=Math.max(0,this.ray.length()-this.upperLength-this.foreLength+.034)
+    if(excess>0||this.raise>.001){
       const offset=this.upper.position
+      this.ray.setLength(excess)
+      this.ray.y+=.057*this.raise
+      this.ray.z-=.023*this.raise
+      this.ray.applyQuaternion(this.parent)
       this.turn.setFromUnitVectors(this.tmp.copy(offset).normalize(),this.ray.add(offset).normalize())
-      this.neutral.identity().rotateTowards(this.turn,Math.min(.57,excess/offset.length()))
+      this.neutral.identity().rotateTowards(this.turn,.57)
       this.clavicle.quaternion.multiply(this.neutral)
       this.shoulder.add(this.tmp.copy(offset).applyQuaternion(this.neutral).sub(offset).applyQuaternion(this.turn.copy(this.parent).invert()))
       this.parent.premultiply(this.neutral.invert())
@@ -191,7 +252,16 @@ class Reach{
     const span=this.ray.length(),limit=this.upperLength+this.foreLength-.004
     if(span>limit)prop.position.addScaledVector(this.ray,limit/span-1)
   }
-  pose(prop:T.Group,g:Grip,twist:number,tool:string,pressure:number){
+  private candidate=new V()
+  private radial=new V()
+  private sample=new V()
+  private clearance(model:T.Object3D,space:ToolClearance,elbow:T.Vector3){
+    let gap=space.distance(this.sample.copy(elbow).applyMatrix4(model.matrixWorld))-.091
+    if(gap<0||gap>.18)return gap
+    this.sample.lerpVectors(elbow,this.wrist,.5).applyMatrix4(model.matrixWorld)
+    return Math.min(gap,space.distance(this.sample)-.073)
+  }
+  pose(prop:T.Group,g:Grip,twist:number,tool:string,pressure:number,model:T.Object3D,space:ToolClearance){
     this.socketAt(prop,g,twist)
     const a=this.upperLength,b=this.foreLength
     this.ray.subVectors(this.wrist,this.shoulder)
@@ -201,8 +271,33 @@ class Reach{
     this.neutral.multiplyQuaternions(this.palm,this.handNeutral)
     this.pole.copy(up).applyQuaternion(this.neutral).negate()
     this.pole.x+=this.side*.22;this.pole.y-=.28;this.pole.z+=.09
+    // Keep the support elbow outside the ribs and under the high side
+    // grip. Rotate around the shoulder-wrist axis, never pull on the hand.
+    if(tool==='hammer'&&this.side<0){
+      const raised=smooth(this.wrist.y-this.shoulder.y,-.035,.16)
+      this.pole.x-=.33*raised
+      this.pole.y-=.71*raised
+      this.pole.z+=.05*raised
+    }
     this.pole.addScaledVector(this.ray,-this.pole.dot(this.ray)).normalize()
     this.elbow.copy(this.shoulder).addScaledVector(this.ray,along).addScaledVector(this.pole,radius)
+    // With both ends fixed the elbow can swivel about the shoulder-to-
+    // wrist axis. Prefer the smallest clear turn in either direction.
+    let gap=this.clearance(model,space,this.elbow)
+    if(gap<0&&radius>.001){
+      this.radial.crossVectors(this.ray,this.pole)
+      for(let i=1;i<=32&&gap<0;i++){
+        const angle=i*PI/32
+        this.candidate.copy(this.shoulder).addScaledVector(this.ray,along)
+          .addScaledVector(this.pole,radius*Math.cos(angle)).addScaledVector(this.radial,radius*sin(angle))
+        const other=this.tmp.copy(this.candidate).addScaledVector(this.radial,-2*radius*sin(angle))
+        const first=this.clearance(model,space,this.candidate),second=this.clearance(model,space,other)
+        if(Math.max(first,second)>gap){
+          this.elbow.copy(first>second?this.candidate:other)
+          gap=Math.max(first,second)
+        }
+      }
+    }
     this.lowerQ.setFromUnitVectors(this.tmp.copy(up).applyQuaternion(this.neutral),
       this.ray.subVectors(this.wrist,this.elbow).normalize()).multiply(this.neutral)
     this.neutral.multiplyQuaternions(this.lowerQ,this.foreNeutral)
@@ -221,13 +316,39 @@ class Reach{
       b.quaternion.slerp(rest,clamp((g.thickness-.021)*10,-.12,.18)+squeeze)
     }
     this.pads.wrap(this.fingers,this.name,g,tool,pressure)
+    this.lastClavicle.copy(this.clavicle.quaternion)
     this.lastUpper.copy(this.upper.quaternion);this.lastFore.copy(this.fore.quaternion)
     this.lastHand.copy(this.hand.quaternion);this.engaged=true
   }
+  private empty=new T.Group()
+  private rotation=new Q()
+  // Redirect a swinging arm at the shoulder after the walking animation
+  // and any release blend. No finger is moved independently of the palm.
+  avoid(model:T.Object3D,space:ToolClearance){
+    this.hand.getWorldPosition(this.wrist)
+    if(space.distance(this.wrist)>.25)return
+    for(let i=0;i<3;i++){
+      this.empty.position.set(0,0,0)
+      const d=space.resolve(this.empty,model,undefined,0,this.glove)
+      if(!d)break
+      this.shoulder.setFromMatrixPosition(this.upper.matrixWorld)
+      this.ray.setFromMatrixPosition(this.hand.matrixWorld).sub(this.shoulder)
+      this.tmp.copy(this.empty.position).applyQuaternion(model.quaternion)
+      this.tmp.multiplyScalar(1+.012/d).add(this.ray).normalize()
+      this.upper.parent!.getWorldQuaternion(this.rotation).invert()
+      this.turn.setFromUnitVectors(this.ray.normalize().applyQuaternion(this.rotation),this.tmp.applyQuaternion(this.rotation))
+      this.upper.quaternion.premultiply(this.turn)
+    }
+  }
+
   relax(dt:number){
+    this.raise=damp(this.raise,0,16,dt)
     if(!this.engaged)return
     const blend=damp(0,1,24,dt)
-    this.active='';this.clavicle.quaternion.slerp(this.base,blend)
+    this.active=''
+    // prepare() measures from the bind pose even if a two-handed tool
+    // was just exchanged for a single grip. Release from the last lift.
+    this.clavicle.quaternion.copy(this.lastClavicle.slerp(this.base,blend))
     // The walking controller supplies fresh arm angles before each step.
     // Standalone previews without a gait use the pose saved at pickup.
     if(this.upper.quaternion.angleTo(this.lastUpper)<1e-5)this.upper.quaternion.copy(this.idleUpper)
@@ -297,8 +418,8 @@ class BatchStream{
 export class CrewHands{
   private right:Reach
   private left:Reach
-  private props=new Map<string,Prop>()
-  private active?:Prop
+  private props=new Map<string,Prop|BendProp>()
+  private active?:Prop|BendProp
   private flow?:BatchStream
   private run?:{path:T.Vector3[],group:T.Group}
   private inv=new T.Matrix4()
@@ -308,16 +429,43 @@ export class CrewHands{
   private turn=new T.Euler(0,0,0,'YXZ')
   private time=0
   private lift=0
-  constructor(private model:T.Object3D){
+  private aim=new V()
+  private edge=new V()
+  private seat=new V()
+  private contact:CrewContact
+  private planted?:CrewPose
+  private both:GloveHull[]
+  constructor(private model:T.Object3D,private space:ToolClearance){
     this.right=new Reach(model,'R')
     this.left=new Reach(model,'L')
+    this.both=[...this.right.glove,...this.left.glove]
     // Prepare the first heavy two-handed prop while assembling the worker.
     // Later workers clone its template, preserving independent motion.
-    this.props.set('hammer',new Prop('hammer'))
+    const hammer=new Prop('hammer')
+    this.props.set('hammer',hammer)
+    this.contact=new CrewContact(hammer.root)
   }
   get hammer(){return this.props.get('hammer')?.root}
+  canFollow(p:CrewPose){
+    return this.active?.id==='hammer'&&this.aim.distanceToSquared(p.target)<.26*.26
+  }
+  atAim(p:CrewPose){return this.active?.id==='hammer'&&this.aim.distanceToSquared(p.target)<.000001}
+  onTarget(p:CrewPose){
+    // Recovery may follow a newly exposed face away from the original
+    // target. It can finish the stroke but never authorise another blow.
+    if(p.chisel&&p.phase>.70)return this.canFollow(p)
+    if(!this.atAim(p))return false
+    if(!p.chisel)return this.edge.distanceToSquared(p.target)<.012*.012
+    const tolerance=p.phase===.70 ? .0016 : .010
+    return this.lift===1&&this.edge.distanceToSquared(this.seat)<tolerance*tolerance
+  }
+  strike(p:CrewPose){
+    if(!p.chisel||p.phase!==.70||p!==this.planted||!this.onTarget(p)||!this.model.visible)return null
+    return this.contact.strike(p.chisel)
+  }
   update(dt:number,p:CrewPose|null,carrying=false){
     this.time+=dt
+    this.planted=undefined
     if(this.flow)this.flow.mesh.visible=false
     if(this.run&&(p?.action!=='seat'||this.run.path!==p.pipe)){
       this.run.group.removeFromParent();release(this.run.group);this.run=undefined
@@ -328,20 +476,32 @@ export class CrewHands{
     }
     if(!p){
       this.right.relax(dt);this.left.relax(dt)
+      this.right.avoid(this.model,this.space);this.left.avoid(this.model,this.space)
       return
     }
     let item=this.props.get(p.tool)
-    if(!item){item=new Prop(p.tool);this.props.set(p.tool,item)}
-    const root=item.root
+    if(!item){item=p.tool==='bendStock'?new BendProp():new Prop(p.tool);this.props.set(p.tool,item)}
+    const root=item.root,cut=p.action==='chisel'
+    if(cut){
+      // Move the cutting edge along the face in world space. A foot's
+      // lift, body sway and the next percussion cycle must not reset it.
+      const goal=p.chisel&&p.phase>.70?this.contact.afterImpact(p.chisel):p.target
+      const gap=this.aim.distanceTo(goal)
+      if(!this.active||gap<=dt*.85)this.aim.copy(goal)
+      else if(gap>0)this.aim.lerp(goal,dt*.85/gap)
+    }
     if(!this.active){this.model.add(root);this.active=item}
     this.model.getWorldQuaternion(this.basis).invert()
     this.inv.copy(this.model.matrixWorld).invert()
-    this.face.setFromAxisAngle(up,p.yaw).premultiply(this.basis)
+    // While shuffling, aim from the current torso, not the next footprint.
+    // The local contact below already includes the unfinished turn.
+    if(cut)this.face.identity()
+    else this.face.setFromAxisAngle(up,p.yaw).premultiply(this.basis)
     const height=.5*(this.right.prepare(this.inv,this.basis)+this.left.prepare(this.inv,this.basis))
     const t=clamp(p.phase,0,1),beat=smooth(t,.23,.69)-smooth(t,.75,1)
     const touch=smooth(t,.41,.69)-smooth(t,.75,.98)
     const tool=item.animate(p,beat,this.time)
-    root.position.copy(p.target).applyMatrix4(this.inv)
+    root.position.copy(cut?this.aim:p.target).applyMatrix4(this.inv)
     if(carrying){
       // Hold the loaded tool relative to the walking body, never to the
       // destination on the other side of the station.
@@ -350,22 +510,33 @@ export class CrewHands{
       else root.position.set(.19,height-.28,-.48)
     }
     const dy=root.position.y-height,low=clamp((-dy-.075)*4,0,1)
-    let x=0,y=0,z=.012,pitch=0,yaw=0,roll=0,r=0,l=0
+    let x=0,y=0,z=.012,pitch=0,yaw=0,roll=0,r=0,l=0,tuck=0
     this.lift=Math.min(1,this.lift+dt*(p.tool==='hammer'?8.5:4.5))
     const carry=1-smooth(this.lift,0,1)
     switch(carrying?'carry':p.action){
       case 'carry':
-        yaw=.19;pitch=p.tool==='shovel'?-.095:-.02
+        yaw=.19;pitch=-.02
+        if(p.tool==='shovel'){
+          this.offset.copy(this.model.position).y+=height-.28
+          tuck=1-smooth(this.space.distance(this.offset),.46,1.28)
+          yaw+=.69*tuck
+          pitch=-.095-1.265*tuck
+        }
         break
       case 'chisel':
         // Incline the long housing around the planted cutting edge. The
         // small percussion stroke is independent of the shoulder motion.
-        yaw=.205
-        pitch=clamp((dy+.08)*1.24,-.64,1.04)
-        z=.001+.006*(1-touch)+carry*.075
+        yaw=clamp(.205-1.32*root.position.x,-.52,.83)
+        pitch=clamp((dy+.08)*1.24,-.91,.58)+.31*smooth(dy,.60,1)
+        pitch+=.089*smooth(dy,.28,.62)
+        // Swing the motor out past the right temple as the tool rises.
+        // Pivot on the bit before seating it and solving both grips.
+        yaw+=.35*smooth(dy,.36,.78)
+        // Feed along the wall normal below, independent of stance yaw.
+        z=p.chisel?carry*.075:.001+.003*(1-touch)+carry*.075
         break
       case 'fit':
-        z=.11-.144*beat;roll=p.angle*beat;y=low*.076*(1-beat)
+        z=p.tool==='db'?.15-.25*beat:.11-.144*beat;roll=p.angle*beat;y=low*.076*(1-beat)
         break
       case 'level':
         z=.073-.069*beat;roll=p.angle*(1-touch);y=low*.08*(1-beat)
@@ -378,12 +549,16 @@ export class CrewHands{
           y=low*.17*(1-beat)
           if(!this.run){
             this.run={path:p.pipe,group:loosePipe(p.pipe,false)}
+            finishTool(this.run.group,'pvc')
             root.add(this.run.group)
           }
           this.run.group.rotation.z=-roll
           for(const child of root.children)child.visible=child===this.run.group
         }else y=clamp(-dy+.14,-.58,0)+low*.11
         r=roll<0?1.12*roll:-.18*roll;l=-.63*roll
+        break
+      case 'bendStock':
+        y=.065*sin(PI*t);z=.062-.038*beat;roll=.08*sin(2*PI*t)
         break
       case 'bend':
         x=.045;y=.055+.11*low+.024*beat;z=.14-.04*beat;roll=.19*sin(2*PI*t);pitch=-.4*low
@@ -424,15 +599,41 @@ export class CrewHands{
     y-=.053*carry*(1-low);z+=.019*carry
     root.position.add(this.offset.set(x,y,z).applyQuaternion(this.face))
     root.quaternion.setFromEuler(this.turn.set(pitch,yaw,roll,'YXZ')).premultiply(this.face)
+    if(carrying&&p.tool==='shovel'){
+      // Pivot the long shaft around the D grip as the worker approaches a
+      // return. Pushing the blade straight back would put the grip behind
+      // the shoulder, so the reach constraint would undo the correction.
+      this.offset.copy(tool.right.p).applyQuaternion(root.quaternion)
+      root.position.set(.13-.032*tuck,height-.32+.27*tuck,-.036-.10*tuck).sub(this.offset)
+    }
+    if(cut&&p.chisel){
+      this.contact.seat(p.chisel,this.inv,.00045+.003*(1-touch))
+      this.seat.copy(item.end).applyQuaternion(root.quaternion).add(root.position).applyMatrix4(this.model.matrixWorld)
+    }
     r=this.right.grasp(root,tool.right,p.tool,r,dt)
     if(tool.left)l=this.left.grasp(root,tool.left,p.tool,l,dt)
     for(let k=0;k<3;k++){
       this.right.constrain(root,tool.right,r)
       if(tool.left)this.left.constrain(root,tool.left,l)
     }
-    this.right.pose(root,tool.right,r,p.tool,beat)
-    if(tool.left)this.left.pose(root,tool.left,l,p.tool,beat)
-    else this.left.relax(dt)
+    const face=!carrying&&(cut||p.action==='fit'||p.action==='seat')?
+      p.chisel?.wall.spec.id??this.space.workFace(p.target,p.yaw):undefined
+    const gloves=tool.left?this.both:this.right.glove
+    // Keep the sockets on the prop, including on the way to the mixer.
+    // Re-evaluate the measured cutting edge only after the final correction.
+    for(let pass=0;pass<3;pass++){
+      this.right.pose(root,tool.right,r,p.tool,beat,this.model,this.space)
+      if(tool.left)this.left.pose(root,tool.left,l,p.tool,beat,this.model,this.space)
+      if(pass===2||!this.space.resolve(root,this.model,undefined,0,gloves,face))break
+      this.right.constrain(root,tool.right,r)
+      if(tool.left)this.left.constrain(root,tool.left,l)
+    }
+    if(!tool.left){this.left.relax(dt);this.left.avoid(this.model,this.space)}
+    if(p.inlet&&item instanceof Prop)item.connect(p.inlet)
+    if(cut){
+      this.edge.copy(item.end).applyQuaternion(root.quaternion).add(root.position).applyMatrix4(this.model.matrixWorld)
+      if(p.phase===.70)this.planted=p
+    }
     if(!carrying&&((p.action==='water'&&t>.24&&t<.77)||
         (['empty','tipCement','refill'].includes(p.action)&&t>.56&&t<.74))){
       this.flow??=new BatchStream(this.model)

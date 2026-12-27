@@ -1,3 +1,4 @@
+import {finishes} from './surface'
 import * as T from 'three'
 
 const {cos,sin,atan2,PI,exp}=Math
@@ -169,6 +170,7 @@ function addSleeve(cloth:Cloth,glove:T.SkinnedMesh,side:number){
 
 function clothMaterial(){
   const mat=new T.MeshStandardMaterial({name:'Slate cotton twill and ribbed cuff',roughness:.89,vertexColors:true,side:T.DoubleSide})
+  finishes.set(mat,{kind:'twill'})
   mat.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec2 twillUv;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n twillUv=uv;')
     shader.fragmentShader='varying vec2 twillUv;\n'+shader.fragmentShader.replace('#include <color_fragment>',`

@@ -1,10 +1,58 @@
 import * as T from 'three'
+import {NodeMaterial,type Node} from 'three/webgpu'
+import {cameraProjectionMatrix,modelViewMatrix,normalViewGeometry,positionGeometry,uniform,varying,vec2,wgslFn} from 'three/tsl'
+import {usingWebGPU} from './graphics'
 import type { Aim } from './world'
+
+function nodeOutline(){
+  const project=wgslFn<[Node,Node,Node,Node]>(`
+    fn previewPosition(point:vec3f,normal:vec3f,modelView:mat4x4f,projection:mat4x4f)->vec4f{
+      var eye=modelView*vec4f(point,1.);
+      let projected=projection*eye;
+      eye.z+=min(.047/max(.4,abs(normal.z)),-.45*eye.z);
+      let front=projection*eye;
+      return vec4f(projected.xy,front.z*projected.w/front.w,projected.w);
+    }`)
+  const outline=wgslFn<[Node,Node,Node,Node]>(`
+    fn previewInk(point:vec2f,halfWidth:f32,fits:bool,obstruction:vec2f)->vec4f{
+      let p=abs(point);
+      let q=p-vec2f(halfWidth-5.,32.);
+      let border=length(max(q,vec2f(0.)))+min(max(q.x,q.y),0.)-5.;
+      var dx=abs(p.x-14.);
+      if(halfWidth>40.){dx=min(dx,abs(p.x-48.));}
+      let top=length(vec2f(dx,p.y-37.));
+      let side=length(vec2f(p.x-halfWidth,p.y-17.));
+      let edge=max(border,3.1-min(top,side));
+      let corner=smoothstep(-8.,-5.,min(q.x,q.y));
+      let pixel=max(.08,.58*max(fwidth(point.x),fwidth(point.y)));
+      let stroke=abs(edge)-max(.58+.53*corner,.78*pixel);
+      let d=abs(point-obstruction);
+      let marker=length(d);
+      let ring=abs(marker-4.7)-.72;
+      let crossMark=max(abs(d.x-d.y)*.707-.62,marker-2.85);
+      let line=min(stroke,min(ring,crossMark));
+      let halo=max(.65,pixel);
+      let alpha=1.-smoothstep(halo-pixel,halo+pixel,line);
+      if(alpha<.001){discard;}
+      var ink=select(vec3f(1.,.51,.068),vec3f(.092,.92,.38),fits);
+      if(marker<5.7){ink=vec3f(1.,.24,.043);}
+      let color=mix(ink,vec3f(.023,.026,.029),smoothstep(-pixel,pixel,line));
+      return vec4f(color,alpha*max(.83+.16*corner,1.-smoothstep(5.,7.,marker)));
+    }`)
+  const mat=new NodeMaterial()
+  mat.transparent=true
+  mat.depthWrite=mat.toneMapped=mat.fog=false
+  const halfWidth=uniform(37),fits=uniform(false),obstruction=uniform(new T.Vector2(1000,1000))
+  const point=varying(positionGeometry.xy.mul(vec2(halfWidth.mul(2).add(26),100)))
+  mat.vertexNode=project(positionGeometry,normalViewGeometry,modelViewMatrix,cameraProjectionMatrix)
+  mat.fragmentNode=outline(point,halfWidth,fits,obstruction)
+  return Object.assign(mat,{uniforms:{halfWidth,fits,obstruction}})
+}
 
 // One transparent pass. Dimensions in the fragment shader are millimetres
 // in the wall plane, including the 5 mm corner radius of the actual case.
 function makeOutline() {
-  const material = new T.ShaderMaterial({
+  const material = usingWebGPU()?nodeOutline():new T.ShaderMaterial({
     transparent:true, depthWrite:false, toneMapped:false,
     uniforms:{
       halfWidth:{value:37},

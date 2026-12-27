@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { initialPlan } from '../remake/plan'
 import { Work } from '../remake/work'
+import {toolTexture} from '../remake/tool-finish'
 import type { Aim, Wall, World } from '../remake/world'
 
 function check(ok:boolean,reason:string){
@@ -68,6 +69,14 @@ function connected(work:Work,back=false){
   }
 }
 
+function installedTile(wall:Wall){
+  const box=wall.objects.getObjectByName('Moulded back box · knockout webs')
+  const pvc=wall.objects.getObjectByName('20 mm PVC · open bore')
+  const tile=box instanceof T.Mesh&&toolTexture(box.material)
+  check(!!tile&&pvc instanceof T.Mesh&&toolTexture(pvc.material)===tile,'Fitting finish lost on the wall')
+  return tile
+}
+
 export function freeBoxCases(){
   const {work,wall,aim,tap}=fixture()
   tap('box',-.9)
@@ -89,6 +98,7 @@ export function freeBoxCases(){
   const result=tap('pvc',right)
   check(work.pvc.pipes.length===1,'two-box connection failed: '+result)
   connected(work)
+  const originalTile=installedTile(wall)
   work.boxes.place(aim(0))
   check(work.boxes.items.length===3,'box intersected the middle of installed PVC')
 
@@ -99,6 +109,7 @@ export function freeBoxCases(){
   check(fresh.work.boxes.items.length===3,'save lost a box')
   check(fresh.work.boxes.items.every(b=>b.wall===fresh.wall),'restore retained stale wall references')
   connected(fresh.work)
+  check(installedTile(fresh.wall)!==originalTile,'New game borrowed a texture from the previous rig')
   const midpoint=fresh.work.pvc.pipes[0].path
   const p=midpoint[Math.floor(midpoint.length/2)]
   fresh.work.pvc.adjust(fresh.aim(p.x,false,p.y))

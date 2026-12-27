@@ -70,7 +70,7 @@ export function appliances(kit: SiteKit) {
   // Front loader. The fascia has a through opening into a separate tub.
   const X=-1.85, F=-2.12, floor=.014, centreZ=F-.298, doorY=floor+.398
   const washer = (x:number,y:number,z:number):Point => [X+x,floor+y,F+z]
-  kit.solids.push({x:X,z:centreZ+.03,w:.602,d:.656,top:floor+.85})
+  kit.solids.push({x:X,z:centreZ+.03,w:.602,d:.656,top:floor+.85,bearing:true})
   kit.contact(X,floor,centreZ,.96,.93)
   for (const sign of [-1,1]) {
     for (const z of [-.54,-.061]) {
@@ -185,7 +185,7 @@ export function appliances(kit: SiteKit) {
       [.23,.409],[.214,.424],[.192,.434],[.154,.443],[.105,.448],[0,.45]],true,96)
     for (const y of [-.394,.379]) {
       spun(steel,axis,[[.239,y-.004],[.241,y-.002],[.241,y+.002],[.239,y+.004]],true,96)
-      block(steel,[x,y+1.92,-2.723],[.29,.041,.09],.006)
+      block(steel,[x,y+1.92,-2.739],[.29,.041,.122],.006)
     }
     disc(nickel,[x,2.184,z+.246],.055,.021,64)
     disc(graphite,[x,2.184,z+.247],.051,.004,64)

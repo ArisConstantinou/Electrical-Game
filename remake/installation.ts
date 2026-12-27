@@ -1,4 +1,7 @@
 import * as T from 'three'
+import {finishTool} from './tool-finish'
+import type {Wall,World} from './world'
+import {cutList,sleeveHalf} from './pvc-stock'
 import {pipeBed} from './mortar'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -171,17 +174,56 @@ function backBox(parent: T.Group, h: number, f: Fit) {
   metal.finish(parent, 'Threaded brass inserts', f.angle, .36, .68)
 }
 
+// Sample the two lips only while building a seated run. Narrow intact clay
+// occludes more skylight than an over-cut section. Use the actual face (also
+// for rear-wall work) and never darken a blank in the worker's hands.
+function lipCover(wall:Wall,x:number,y:number,d:T.Vector3,side:number,rear:boolean) {
+  const offset=(gap:number)=>{
+    const u=x+side*d.y*gap,v=y-side*d.x*gap
+    if(Math.abs(u)>wall.spec.width*.5||v<0||v>wall.spec.height)return 0
+    const depth=wall.body.contactDepth?.(u,v,rear)??(!rear?wall.body.depthAt?.(u,v):undefined)
+    return depth!==undefined&&Number.isFinite(depth)?clamp((.027-depth)/.025,0,1):0
+  }
+  return .69*offset(.021)+.31*offset(.038)
+}
+
 // One indexed sweep for both box-fed and free-form PVC. All measurements
 // below are in millimetres. Keep the samples and their wall-local depth intact.
-function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean) {
+function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=false, wall?:Wall) {
   const loose = back !== undefined
   const path: T.Vector3[] = []
   for (const sample of samples) {
     const p = sample.clone().sub(parent.position).multiplyScalar(1000)
     if (!path.length || p.distanceToSquared(path[path.length - 1]) > 1e-10) path.push(p)
   }
+  if(path.length<2)return
+  const stock=cutList(samples)
+  const collars=new Map<number,number>()
+  if(stock.joints.length){
+    // Integrate each socket into the indexed outside sweep. Keep the inner
+    // bore clear and continuous, with the two pipe ends meeting at the stop.
+    const add=stock.joints.flatMap(s=>{
+      const half=sleeveHalf*1000
+      return [[-half,0],[-half+.25,1.28],[-half+1,1.66],[-half+2.2,1.72],
+        [-half+3,1.55],[-2,1.55],[-1.3,1.83],[1.3,1.83],[2,1.55],
+        [half-3,1.55],[half-2.2,1.72],[half-1,1.66],[half-.25,1.28],[half,0]]
+        .map(([x,r])=>({at:s*1000+x,r}))
+    })
+    const points=path.splice(0)
+    path.push(points[0])
+    let previous=0,next=0
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i],end=previous+a.distanceTo(b)
+      while(next<add.length&&add[next].at<=end){
+        const {at,r}=add[next++]
+        collars.set(path.length,r)
+        path.push(a.clone().lerp(b,(at-previous)/(end-previous)))
+      }
+      if(next%14===0&&Math.abs((add[next]?.at??Infinity)-end)>.001&&end-(add[next-1]?.at??-Infinity)>.001)path.push(b)
+      previous=end
+    }
+  }
   const last = path.length - 1
-  if (last < 1) return
   const frames = path.map((p, i) => {
     const d = path[Math.min(i + 1, last)].clone().sub(path[Math.max(0, i - 1)]).normalize()
     if (!d.lengthSq()) d.subVectors(path[i + 1], p).normalize()
@@ -218,21 +260,36 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean) {
     const end = k === 0 || k === last
     const cap = lip && r !== outer && r !== inner
     const outside = r === outer
+    const collar=outside?collars.get(k)??0:0
+    r+=collar
     const mark = k === 4 || k === last - 3 || k === last - 5
     const surface = loose ? 0xdcdfe0 : 0xe9e9df
     const rim = loose ? 0xf0f0eb : k ? 0xe8e5da : 0xb7b2a1
-    tint.setHex(lip ? rim : outside ? mark ? 0x879393 : surface : 0x78746b)
+    tint.setHex(lip ? rim : collar ? collar>1.8?0xb3bcbd:0xf5f2ea : outside ? mark ? 0x879393 : surface : 0x78746b)
+    let left=0,right=0
+    if(wall&&outside&&!floor&&!lip){
+      const u=p.x*.001+parent.position.x,v=p.y*.001+parent.position.y
+      left=lipCover(wall,u,v,d,-1,!!back)
+      right=lipCover(wall,u,v,d,1,!!back)
+    }
     // Keep the worker's slightly oblique cut inside the measured endpoints.
     const inset = loose && end ? Math.min(1, p.distanceTo(path[k ? last - 1 : 1]) * .5) : 0
     for (let i = 0; i < sides; i++) {
       const {cos, sin, cut} = radial[i]
       const a = row * sides + i, b = row * sides + (i + 1) % sides
       v.copy(p).addScaledVector(x, r * cos).addScaledVector(z, r * sin)
+      // Flat foot at the bottom of floor couplings. Preserve the open bore.
+      if(floor&&collar&&v.y<0)v.y=0
       const facing = (back ? -1 : 1) * (v.z - p.z) / r
       if (inset) v.addScaledVector(d, (k ? -1 : 1) * inset * ((cap ? .14 : .34) + cut))
       v.toArray(positions, a * 3)
-      const shade = lip ? 1 : outside ? (.74 + .26 * facing) * (!loose && k < 3 ? .61 : 1)
+      let shade = lip ? 1 : outside ? (.74 + .26 * facing) * (!loose && k < 3 ? .61 : 1)
         : loose && end ? .82 : .48
+      if(left||right){
+        const across=(d.y*(v.x-p.x)-d.x*(v.y-p.y))/r
+        const flank=across<0?left:right
+        shade*=1-.142*(left+right)-.29*flank*across*across
+      }
       colors[a * 3] = tint.r * shade
       colors[a * 3 + 1] = tint.g * shade
       colors[a * 3 + 2] = tint.b * shade
@@ -260,14 +317,22 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean) {
   const name = '20 mm PVC · open bore'
   const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({name, vertexColors: true, roughness: .39}))
   mesh.name = name
+  mesh.userData.stock=stock
   mesh.castShadow = mesh.receiveShadow = true
   parent.add(mesh)
 }
 
-export function loosePipe(path: T.Vector3[], back: boolean): T.Group {
+// Fit meshes are rebuilt as ports open or a box is levelled. Their
+// materials borrow the rig's texture, so replacing a fitting never allocates
+// another GPU image or invalidates the tools still held by the player.
+export function finishPlaced(group:T.Group,world:World){
+  finishTool(group,'pvc',world.rig?.group??world.scene)
+}
+
+export function loosePipe(path: T.Vector3[], back: boolean, floor=false, wall?:Wall): T.Group {
   const group = new T.Group()
   group.name = 'Chased PVC · ' + (back ? 'rear' : 'front')
-  conduit(group, path, back)
+  conduit(group, path, back, floor, wall)
   return group
 }
 
@@ -283,12 +348,12 @@ export function saddles(o:Outlet,w:WallPlan,spans:number[][]) {
   })
 }
 
-export function install(o: Outlet, f: Fit, w: WallPlan): T.Group {
+export function install(o: Outlet, f: Fit, w: WallPlan, wall?:Wall): T.Group {
   const group = new T.Group()
   group.name = 'First fix · ' + o.gang + 'G'
   group.position.set(o.x, o.y, 0)
   const h = widthOf(o) * 500
   if (f.placed) backBox(group, h, f)
-  if (f.pipe) conduit(group, route(o, w))
+  if (f.pipe) conduit(group, route(o, w),undefined,false,wall)
   return group
 }

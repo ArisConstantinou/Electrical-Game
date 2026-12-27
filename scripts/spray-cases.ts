@@ -25,6 +25,7 @@ function sprayCase(back:boolean,route:XY[]){
   const targets:T.Vector3[]=[]
   let arrived=false
   const crew={
+    hammerStrike:(_:number,pose:CrewPose)=>pose.chisel,
     direct:(_:number,pose:CrewPose|null)=>{
       if(!pose)return false
       assert.equal(pose.tool,'hammer')

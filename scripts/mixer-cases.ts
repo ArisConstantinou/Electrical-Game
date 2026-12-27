@@ -3,9 +3,11 @@ import * as T from 'three'
 import {CrewPath,type GroundPoint} from '../remake/crew-path'
 import {initialPlan,finishedPlan} from '../remake/plan'
 import {Station} from '../remake/station'
+import {checkStationFinish} from './site-finish-cases'
 
 export function mixerCases(){
   const s=new Station(new T.Scene())
+  checkStationFinish(s)
   const aim=()=>{
     const p=s.supplyPose(),eye=new T.Vector3(p.x,1.56,p.z)
     return new T.Ray(eye,p.target.clone().sub(eye).normalize())

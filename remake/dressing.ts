@@ -1,4 +1,8 @@
 import * as T from 'three'
+import {boxUV,wear} from './stock-wear'
+import {cutBlock} from './clay-scrap'
+import {SlabShade} from './slab-shade'
+import {stockLength} from './pvc-stock'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { SiteKit, sequence, type Point, type Solid } from './site-kit'
 
@@ -11,66 +15,164 @@ const frame = (origin: T.Vector3, axis: T.Vector3) =>
 
 // A short repeating bump profile keeps the ribs visible up close and lets
 // mipmapping filter the thousands of grooves at the entrance to the room.
-function surface(ribbed: boolean) {
-  const size = ribbed ? 32 : 128, bytes = new Uint8Array(size * size * 4), random = sequence(81)
+function ribs() {
+  const size = 64, bytes = new Uint8Array(size * size * 4), random = sequence(81)
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const wave = cos(tau * x / size)
-    const v = ribbed ? 159 + 92 * Math.tanh(2 * wave) :
-      176 + 43 * random() + 16 * ((x + y) % 2) + 10 * sin((x + 2*y) * tau / size) + 8 * sin(7*x)
-    bytes.set([v, v, v, 255], (x + y * size) * 4)
+    const v = 152 + 79*Math.tanh(2*wave)+17*random()+6*sin(y*tau*7/size)
+    bytes.set([v, v*.99, v*.94, 255], (x + y * size) * 4)
   }
   const map = new T.DataTexture(bytes, size, size)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.generateMipmaps = true
   map.minFilter = T.LinearMipmapLinearFilter
   map.magFilter = T.LinearFilter
+  map.anisotropy=8
   map.needsUpdate = true
   return map
 }
 
-// Per-vertex dyes allow one draw for all rigid plastics, one for textiles
-// and fragments, one for steel and one for the corrugated conduit.
+export type Supply={
+  kind:'pipes'|'brick'|'bag'|'coil', name:string, root:T.Group,
+  solid:Solid, width:number, depth:number, height:number, shadow:SlabShade
+}
+
+const tailPath=[[0,.287],[-.066,.298],[-.149,.316],[-.251,.315],[-.34,.285],[-.405,.224]]
+const segment=new T.Matrix4()
+
+export function shadeSupply({root,shadow,kind,width,height,depth}:Supply){
+  const m=root.matrixWorld,e=m.elements
+  shadow.begin()
+  if(kind==='coil'){
+    const base=e[13]-height/2
+    if(Math.abs(e[5])>.998){
+      const weight=1-T.MathUtils.smoothstep(base,0,.065)
+      if(weight>0)shadow.ring(e[12],e[14],.196,.298,.128,weight)
+    }else{
+      // The hole stays open on a rolled coil. Test the same support
+      // segments as the physics body instead of shading its bounding box.
+      for(let i=0;i<20;i++){
+        const a=i*PI/10
+        segment.makeRotationY(a).setPosition(.246*sin(a),0,.246*cos(a)).premultiply(m)
+        shadow.box(segment,.077,height,.104,.082)
+      }
+    }
+    for(let i=1;i<tailPath.length;i++){
+      const [x,z]=tailPath[i-1],[u,v]=tailPath[i]
+      segment.makeRotationY(Math.atan2(u-x,v-z)).setPosition((x+u)/2,-.0279,(z+v)/2).premultiply(m)
+      shadow.box(segment,.019,.025,Math.hypot(u-x,v-z)-.009,.036)
+    }
+  }else if(kind==='bag'&&e[5]>.98){
+    shadow.box(m,.426,height,.249,.223)
+  }else{
+    shadow.box(m,width,height,depth,kind==='pipes'?.064:kind==='brick'?.137:.16)
+  }
+  shadow.end(m)
+}
+
+// Keep one batch per material per movable item. The original component
+// bounds and vertices stay in the same local space for wet surface hits.
 export class Dressing {
   private kit = new SiteKit()
+  private skin=this.kit.material('Pressed earthenware · scraps',0xffffff,.90)
+  private core=this.kit.material('Broken clay · exposed webs',0xffffff,.96)
+  // Reuse loaded wall scans (including their mip chains). The walls own
+  // them, so disconnect the references before disposing this kit.
+  matchMasonry(wall?:T.MeshStandardMaterial[]){
+    this.skin.bumpMap=this.skin.map=wall?.[0]?.map??null
+    this.skin.bumpScale=.00145
+    this.core.map=wall?.[1]?.map??null
+    this.core.normalMap=wall?.[1]?.normalMap??null
+    this.core.normalScale.set(.66,.66)
+  }
+  get fixedRoot(){return this.kit.root}
   readonly solids: Solid[] = this.kit.solids
+  readonly supplies:Supply[]=[]
 
   constructor(scene: T.Scene) {
     const k = this.kit, random = sequence(935)
     const plastic = k.material('Cut PVC, tape and rubber', 0xffffff, .48)
-    const worn = k.material('Dusty twill and fired clay scraps', 0xffffff, .91)
+    const worn = k.material('Work bag · dusty canvas and webbing', 0xffffff, .91)
     const steel = k.material('Masonry bits and strap fittings', 0xffffff, .38, 1, undefined, undefined, 1, .72)
-    const flex = k.material('Red corrugated conduit', 0xffffff, .45)
-    flex.bumpMap = flex.map = surface(true)
-    flex.bumpScale = .00055
-    worn.bumpMap = worn.map = surface(false)
-    worn.bumpScale = .00036
+    const flex = k.material('Red corrugated conduit', 0xffffff, .68)
+    flex.bumpMap=flex.map=ribs()
+    flex.bumpScale=.00067
+    worn.bumpMap=worn.map=wear('canvas')
+    worn.bumpScale=.00049
+    plastic.bumpMap=plastic.map=plastic.roughnessMap=wear('polymer')
+    plastic.bumpScale=.00018
+    plastic.roughness=.76
+    let swatch=0
     k.root.name = 'Window bay · first fix supplies'
+
+    const finish=(kind:Supply['kind'],name:string,solid:Solid,yaw=solid.yaw??0)=>{
+      const start=k.root.children.length
+      k.flush()
+      const root=new T.Group()
+      root.name=name
+      root.position.set(solid.x,solid.top/2,solid.z)
+      root.rotation.y=yaw
+      root.updateMatrix()
+      const local=root.matrix.clone().invert()
+      const parts=k.root.children.slice(start)
+      for(const mesh of parts){
+        mesh.applyMatrix4(local)
+        root.add(mesh)
+      }
+      k.root.add(root)
+      solid.movable=true
+      this.solids.push(solid)
+      const shadow=new SlabShade(kind==='coil'?25:1)
+      root.add(shadow)
+      const item={root,kind,name,solid,width:solid.w,depth:solid.d,height:solid.top,shadow}
+      root.updateWorldMatrix(true,false)
+      shadeSupply(item)
+      this.supplies.push(item)
+    }
 
     const dye = (g: T.BufferGeometry, mat: T.MeshStandardMaterial, tint: number, m: T.Matrix4,
       shade?: (x: number, y: number, z: number) => number) => {
-      const p = g.attributes.position, color = new T.Color(tint)
-      const rgb = new Float32Array(p.count * 3)
-      for (let i=0; i<p.count; i++) {
-        const f = shade ? shade(p.getX(i), p.getY(i), p.getZ(i)) : 1
-        rgb[i*3] = color.r*f
-        rgb[i*3+1] = color.g*f
-        rgb[i*3+2] = color.b*f
+      const p=g.attributes.position,normal=g.attributes.normal,color=new T.Color(tint)
+      const rgb=new Float32Array(p.count*3)
+      const e=m.elements
+      for(let i=0;i<p.count;i++){
+        const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+        // Dust, cavity shade and scuffs travel with the original part,
+        // even after picking it up and turning it over.
+        const h=e[1]*x+e[5]*y+e[9]*z+e[13]
+        const up=e[1]*normal.getX(i)+e[5]*normal.getY(i)+e[9]*normal.getZ(i)
+        const foot=1-T.MathUtils.smoothstep(h,0,mat===worn?.085:.034)
+        const wash=.48+.27*sin(x*66+y*53+z*28)+.23*cos(z*151+x*63)
+        const pocket=mat===worn&&Math.abs(z)<.098&&Math.abs(x)<.19&&y<.219
+        const dust=(mat===steel?.015:mat===flex?.12:mat===worn?.064:.09)*
+          (.56*foot+Math.max(0,up)+.4)*wash
+        const f=(shade?shade(x,y,z):1)*(.92+.14*wash)*(1-.30*foot)*(pocket?.66:1)*(1-dust)
+        rgb[i*3]=color.r*f+.49*dust
+        rgb[i*3+1]=color.g*f+.34*dust
+        rgb[i*3+2]=color.b*f+.21*dust
       }
       g.setAttribute('color', new T.BufferAttribute(rgb, 3))
       k.add(g.applyMatrix4(m), mat)
     }
     const box = (m: T.Matrix4, mat: T.MeshStandardMaterial, tint: number, at: Point, size: Point, radius = 0) => {
       const g = radius ? new RoundedBoxGeometry(...size, 1, radius) : new T.BoxGeometry(...size)
+      boxUV(g,...size,mat===worn?.135:.26,++swatch)
       dye(g.translate(...at), mat, tint, m)
     }
     const sweep = (m: T.Matrix4, mat: T.MeshStandardMaterial, tint: number, path: T.Vector3[], r: number, n: number, closed = false) => {
       const curve = new T.CatmullRomCurve3(path, closed)
-      const g = new T.TubeGeometry(curve, n, r, mat === flex ? 9 : 5, closed)
-      if (mat === flex) {
-        const uv = g.attributes.uv, ribs = Math.round(curve.getLength()/.0068)
-        for(let i=0; i<uv.count; i++) uv.setX(i, uv.getX(i)*ribs)
-      }
-      dye(g, mat, tint, m)
+      const g=new T.TubeGeometry(curve,n,r,mat===flex?14:mat===worn?10:5,closed)
+      const uv=g.attributes.uv,len=curve.getLength()
+      if(mat===flex){
+        const ribs=Math.round(len/.0068)
+        for(let i=0;i<uv.count;i++)uv.setX(i,uv.getX(i)*ribs)
+      }else for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*len/.15,uv.getY(i)*tau*r/.15)
+      dye(g,mat,tint,m,mat===flex&&closed?(x,y,z)=>{
+        const rad=Math.hypot(x,y)
+        const open=Math.min(1,Math.max(0,(Math.abs(rad-.248)-.033)/.016))
+        const top=T.MathUtils.smoothstep(z,.024,.038)
+        return .47+.48*Math.max(top,open)
+      }:undefined)
     }
     // Hollow cut end with an annular lip and an inner wall darkening into the bore.
     const bore = (m: T.Matrix4, radius: number, tint: number) => {
@@ -103,40 +205,41 @@ export class Dressing {
       dye(strip.translate(0,0,-width/2).rotateX(-PI/2), plastic, tint, m)
     }
 
-    // Leaning stock, with the squared-off bottom of each pipe set on the slab.
-    const pipes = frame(V(2.069,0,-2.576), V(.276,1.34,.298))
+    // Full three-metre sticks cannot stand under a 2.8 m ceiling. Lay them
+    // side by side, with the three tape wraps bearing directly on the slab.
+    const rackX=2.238,startZ=-2.69,halfWidth=.1048,halfHeight=.0136
+    const pipes=frame(V(rackX,halfHeight,startZ),V(0,0,1))
     const pipe = (m: T.Matrix4, length: number, both = false) => {
-      const grey = random()>.5 ? 0xadb0ad : 0x979e9f
-      dye(new T.CylinderGeometry(.0125,.0125,length,16,1,true).translate(0,length/2,0), plastic, grey, m,
-        (_,y) => .68 + .32*y/length)
+      const grey=random()>.5?0xc1bfb5:0xb6b8b2
+      const g=new T.CylinderGeometry(.0125,.0125,length,20,6,true).translate(0,length/2,0)
+      const uv=g.attributes.uv
+      for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getY(i)*length/.28+m.elements[12]*6,uv.getX(i)*.27)
+      dye(g,plastic,grey,m,(_,y,z)=>(.76+.24*y/length)*(.5+.5*T.MathUtils.smoothstep(-z,-.004,.012)))
       bore(m.clone().multiply(new T.Matrix4().makeTranslation(0,length,0)),.0125,0xd3cfc6)
       if (both) bore(m.clone().multiply(new T.Matrix4().makeRotationX(PI)),.0125,0xc1c4c0)
     }
-    for (const x of [-.013,.013]) for (let i=0; i<4; i++) {
-      const z = (i-1.5)*.026
-      const foot = V(x,0,z).applyMatrix4(pipes)
-      const shift = (.0038-foot.y)/pipes.elements[5]
-      pipe(pipes.clone().multiply(new T.Matrix4().makeTranslation(x,shift,z)), 1.388-random()*.08)
+    for(let i=0;i<8;i++){
+      const m=pipes.clone().multiply(new T.Matrix4().makeTranslation((i-3.5)*.026,0,0))
+      pipe(m,stockLength,true)
     }
-    for (const h of [.236,1.034]) {
-      const wrap = (height: number) => pipes.clone().multiply(new T.Matrix4().makeTranslation(0,height,0))
-      band(wrap(h),.0265,.0525,.044,0x283335)
-      band(wrap(h+.006).multiply(new T.Matrix4().makeRotationX(.05)),.0273,.0534,.018,0x41494b)
+    for(const h of [.236,1.44,2.68]){
+      const wrap=(height:number)=>pipes.clone().multiply(new T.Matrix4().makeTranslation(0,height,0))
+      band(wrap(h),.1041,.013,.044,0x283335)
+      band(wrap(h+.006),halfWidth,halfHeight,.018,0x41494b)
     }
-    k.contact(2.07,0,-2.576,.25,.31)
-    this.solids.push({x:2.195,z:-2.432,w:.318,d:.406,top:1.324})
+    const mid=startZ+stockLength/2
+    finish('pipes','Pipe bundle',{x:rackX,z:mid,w:2*halfWidth,d:stockLength,top:2*halfHeight,bearing:true})
 
-    // Wind the coil in a tilted plane, tight to the low wall. The free end
-    // peels away from the outer turn and curves out toward the worker.
-    const coil = new T.Matrix4().makeRotationZ(-.215).multiply(new T.Matrix4().makeRotationY(-PI/2))
-      .setPosition(2.261,.30228,-1.733)
+    // Store the coil on its ties, with the latches up and the free end
+    // following the slab tangentially away from the outer turn.
+    const coil=new T.Matrix4().makeRotationX(-PI/2).setPosition(1.80,.0404,-1.00)
     for (let row=0; row<3; row++) for (let col=0; col<4; col++) {
       const radius = .209 + col*.026
       const turn = Array.from({length:20},(_,i) => {
         const a = tau*i/20
         return V(radius*cos(a),radius*sin(a),.026*(row-1)+.0015*sin(3*a+col))
       })
-      sweep(coil, flex, [0xb53721,0xdd4329,0xf34b2d][row], turn, .01245, 54, true)
+      sweep(coil, flex, [0xab3829,0xbe4530,0xd05036][row], turn, .01245, 76, true)
     }
     for (const a of [.28,2.29,4.35]) {
       const tie = coil.clone().multiply(new T.Matrix4().makeRotationZ(a))
@@ -145,18 +248,15 @@ export class Dressing {
       box(tie,plastic,0xcbb78c,[.018,0,.042],[.021,.024,.006])
       box(tie,plastic,0x99805d,[.018,0,.045],[.005,.017,.0009])
     }
-    const tail = [V(-.22,.182,.04),V(-.28,.074,.058),V(-.261,-.103,.088),
-      V(-.142,-.26,.105),V(.069,-.322,.131),V(.233,-.331,.175),V(.336,-.339,.212)]
-    sweep(coil,flex,0xec4523,tail,.0125,37)
-    const end = tail[tail.length-1]
+    const tail=tailPath.map(([x,z])=>V(x,-z,-.0279))
+    sweep(coil,flex,0xc8482c,tail,.0125,37)
+    const end=tail[tail.length-1]
     bore(coil.clone().multiply(frame(end,end.clone().sub(tail[tail.length-2]))),.0125,0xf95a34)
-    k.contact(2.195,0,-1.733,.43,.65)
-    k.contact(2.055,0,-1.52,.164,.55,-.33)
-    this.solids.push({x:2.25,z:-1.733,w:.181,d:.537,top:.57})
+    finish('coil','Conduit coil',{x:1.80,z:-1.00,w:.60,d:.60,top:.081,hole:.196,bearing:true})
 
     // Open canvas tote, rubber tray, folded pockets, webbing and bright piping.
-    const bag = new T.Matrix4().makeRotationY(-1.43).setPosition(2.078,0,-1.035)
-    const navy = 0x273b48, edging = 0xe7a041, rubber = 0x232526
+    const bag = new T.Matrix4().makeRotationY(-1.43).setPosition(1.914,0,-.305)
+    const navy = 0x42545b, edging = 0xe4aa5a, rubber = 0x323331
     box(bag,plastic,rubber,[0,.022,0],[.427,.044,.251],.014)
     box(bag,worn,0x151f25,[0,.069,0],[.391,.08,.19],.012)
     for (const sign of [-1,1]) {
@@ -175,79 +275,70 @@ export class Dressing {
       box(bag,plastic,0x272727,[0,.362,.038*sign],[.134,.026,.028],.011)
       sweep(bag,worn,edging,[V(-.204,.215,sign*.119),V(0,.214,.123*sign),V(.204,.215,.119*sign)],.0024,9)
     }
-    for (const x of [-.157,0,.157]) {
-      const w = x ? .035 : .091
-      const pocket = new RoundedBoxGeometry(2*w,.116,.039,1,.009)
-      const p = pocket.attributes.position
-      for (let i=0; i<p.count; i++) {
-        const u = p.getX(i)/w, v = p.getY(i)/.058
-        p.setZ(i,p.getZ(i)+.005*(1-u*u)*(v+1))
-        p.setY(i,p.getY(i)-.009*(1-u*u))
+    // The soft lip dips between its two bar tacks. Model the inside of
+    // the pocket too, so there is a dark opening rather than a solid pad.
+    const pocket=(m:T.Matrix4,x:number,z:number,w:number,h:number,bulge:number,tint:number)=>{
+      const g=new T.BoxGeometry(w*2,h,.004,12,6,1)
+      const p=g.attributes.position,uv=g.attributes.uv
+      const rim=(u:number,v:number)=>{
+        const slack=1-u*u
+        return V(x+w*u,.049+h*v-.009*slack*v,
+          z+bulge*slack*(.36+.64*v)+.0022*sin(9*u+3*v)*slack)
       }
-      pocket.computeVertexNormals()
-      dye(pocket.translate(x,.107,.136),worn,0x4c6066,bag,(_,y) => .51+y*3.4)
-      sweep(bag,worn,edging,[V(x-w,.162,.148),V(x,.155,.166),V(x+w,.162,.148)],.0038,9)
+      for(let i=0;i<p.count;i++){
+        const a=rim(p.getX(i)/w,p.getY(i)/h+.5)
+        uv.setXY(i,a.x/.135,a.y/.135)
+        p.setXYZ(i,a.x,a.y,a.z+p.getZ(i))
+      }
+      g.computeVertexNormals()
+      dye(g,worn,tint,m,(_,y)=>.64+y*2.35)
+      box(m,worn,0x2e3332,[x,.049,z+.13*bulge],[1.92*w,.004,bulge*.54],.0018)
+      const outline=Array.from({length:11},(_,i)=>rim((i-5)/5,1))
+      sweep(m,worn,edging,outline,.0028,15)
+      for(const sign of [-1,1]){
+        sweep(m,worn,0x69716a,[rim(sign,.025),rim(sign,.96)],.0018,2)
+        box(m,steel,0xb7a68a,[x+sign*(w-.004),.044+h,z+.003],[.005,.005,.002])
+      }
     }
-    box(bag,worn,0xbaa37e,[.01,.102,.164],[.061,.026,.002])
-    for (let j=0; j<16; j++) {
-      const x = .18*random()-.09
-      box(bag,worn,0x93806a,[x,.054+random()*.085,.157],[.003+random()*.015,.0009,.0006])
+    for(const x of [-.157,0,.157])pocket(bag,x,.128,x?.035:.09,.115,x?.018:.034,0x53646b)
+    for(const sign of [-1,1]){
+      const end=bag.clone().multiply(new T.Matrix4().makeRotationY(sign*PI/2))
+      pocket(end,0,.209,.081,.099,.006,0x526066)
+      box(end,worn,rubber,[0,.178,.209],[.101,.022,.006],.002)
+      for(const x of [-.04,.04])box(end,steel,0xaba591,[x,.178,.212],[.006,.006,.003])
     }
+    box(bag,worn,0xbaa37e,[.01,.102,.154],[.061,.026,.004])
+    for(const sign of [-1,1])box(bag,worn,0x867358,[.01,.102+sign*.009,.156],[.054,.0011,.0006])
     // Helical flutes stop just below the carbide cutting edges.
     for (let i=0; i<5; i++) {
-      const height = .179+.05*random(), r = .0047+i*.00073
-      const bit = bag.clone().multiply(frame(V(.103+i*.014,.144,.071-.017*i),V(.12+i*.044,1,.009*i-.078)))
+      const height = .214+.05*random(), r = .0047+i*.00073
+      const bit = bag.clone().multiply(frame(V(.103+i*.014,.109,.071-.017*i),V(.12+i*.044,1,.009*i-.078)))
       dye(new T.CylinderGeometry(r*.79,r*.79,height,10).translate(0,height/2,0),steel,0x626568,bit)
       const helix = Array.from({length:47},(_,j) => V(.76*r*cos(j*.72),.061+(height-.066)*j/46,.76*r*sin(j*.72)))
       sweep(bit,steel,0xcac8bb,helix,r*.31,51)
       box(bit,steel,0xe6d9bb,[0,height,0],[r*2.35,.007,r*.78])
     }
-    // A red carpenter's pencil and a pair of freshly sawn offcuts.
+    // A red carpenter's pencil.
     const pencil = bag.clone().multiply(frame(V(-.143,.106,.017),V(-.34,1,.126)))
     dye(new T.CylinderGeometry(.007,.007,.19,6).translate(0,.095,0),worn,0xd94725,pencil)
     dye(new T.CylinderGeometry(.0018,.007,.017,6).translate(0,.1985,0),worn,0xf4cf93,pencil)
     dye(new T.CylinderGeometry(.0006,.0018,.005,6).translate(0,.2095,0),plastic,0x272a29,pencil)
-    k.contact(2.071,0,-1.035,.62,.807,.14)
-    k.contact(1.973,0,-1.035,.23,.659,.14)
-    this.solids.push({x:2.064,z:-1.035,w:.282,d:.416,top:.235})
-    for (let i=0; i<2; i++) {
-      const x = 1.805+.099*i, z = -1.279-.097*i
-      pipe(frame(V(x,.0125,z),V(-.29-i*.16,0,1)),.246-i*.035,true)
-      k.contact(x-.038,0,z+.108,.081,.427,-.32)
-    }
+    finish('bag','Tool bag',{x:1.914,z:-.305,w:.427,d:.28,yaw:-1.43,top:.238,bearing:true})
 
-    // Extrude the shell and internal webs of a cut block. The uneven break
-    // passes continuously across adjacent cells, leaving the bores open.
-    const block = (x: number,z: number,angle: number,length: number,cells: number) => {
+    const block = (x:number,z:number,angle:number,length:number,cells:number) => {
       const m = new T.Matrix4().makeRotationY(angle).setPosition(x,0,z)
-      const w = cells*.04+.008
-      const cut = (u: number,v: number) => length/2+.011*cos(124*u-19*v)+.009*sin(73*u+76*v)-.29*v
-      const a = Array.from({length:cells*2+2},(_,i) => Math.floor(i/2)*.04+(i%2)*.008-w/2)
-      const b = [0,.008,.047,.054,.092,.1]
-      for (let i=1;i<a.length;i++) for (let j=1;j<b.length;j++) {
-        if (i%2===0 && j%2===0) continue
-        const part = new T.BoxGeometry(a[i]-a[i-1],b[j]-b[j-1],length)
-          .translate((a[i]+a[i-1])/2,(b[j]+b[j-1])/2,0)
-        const p = part.attributes.position
-        for (let n=0;n<p.count;n++) if (p.getZ(n)>0) p.setZ(n,cut(p.getX(n),p.getY(n)))
-        part.computeVertexNormals()
-        dye(part,worn,0xe5845b,m,(u,v,t) => t>0 ? .9+random()*.3 :
-          v===0||v>.099||Math.abs(u)>w/2-.001 ? .88 : .115)
-      }
-      for(let u=-w/2+.006;u<w/2-.003;u+=.009) {
-        const depth = cut(u,.1)+length/2-.004
-        box(m,worn,0xbf603f,[u,.1007,(depth-length)/2],[.003,.0015,depth])
-      }
-      k.contact(x,0,z,w*1.98,length*2,angle)
-      this.solids.push({x,z,w:Math.abs(cos(angle))*w+Math.abs(sin(angle))*length,
-        d:Math.abs(sin(angle))*w+Math.abs(cos(angle))*length,top:.101})
+      const w=cells*.04+.008
+      const {skin,core}=cutBlock(length,cells)
+      k.add(skin.applyMatrix4(m),this.skin)
+      k.add(core.applyMatrix4(m),this.core)
+      finish('brick','Brick',{x,z,w,d:length,yaw:angle,top:.101,bearing:true})
     }
-    block(2.224,-2.262,-.68,.207,5)
-    block(1.911,-2.333,-1.06,.161,4)
-    block(2.17,-.681,-.93,.137,3)
+    block(1.313,-.364,-.68,.207,5)
+    block(1.926,.163,-1.06,.161,4)
+    block(1.62,.106,-.93,.137,3)
     const identity = new T.Matrix4()
     for (let i=0; i<47; i++) {
-      const x = 1.708+random()*.413, z = i<32 ? -2.172+.257*random() : -.815+.221*random()
+      const x = 1.48+random()*.26, z = i<32 ? -1.62+.23*random() : -.198+.143*random()
       const r = .004+.022*random()**3
       const chip = new T.DodecahedronGeometry(r).scale(.73,.18+.31*random(),1.42).rotateY(tau*random())
       chip.computeBoundingBox()
@@ -258,5 +349,14 @@ export class Dressing {
     scene.add(k.root)
   }
 
-  dispose() { this.kit.dispose() }
+  // Keep movable loads separate from the immovable reflection scenery.
+  attachBodies(scene:T.Scene){
+    for(const item of this.supplies)scene.add(item.root)
+  }
+
+  dispose() {
+    for(const item of this.supplies)this.kit.root.add(item.root)
+    this.matchMasonry()
+    this.kit.dispose()
+  }
 }

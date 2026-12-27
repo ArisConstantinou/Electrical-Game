@@ -1,3 +1,6 @@
+import {dbModel} from './db-model'
+import {finishes} from './surface'
+import {finishTool} from './tool-finish'
 import * as T from 'three'
 import {install} from './installation'
 import {initialPlan,widthOf} from './plan'
@@ -6,16 +9,21 @@ import {slidePack} from './battery18'
 import {hammer18} from './hammer18'
 import {drill18} from './drill18'
 import {grinder18} from './grinder18'
-import {shovelLoad} from './shovel-load'
-import {clod} from './slurry'
+import {siteShovel} from './site-shovel'
+import {bendingSpring} from './bending-spring'
+import {pipeShears} from './pipe-shears'
+import {brickTrowel} from './brick-trowel'
+import {stockLength} from './pvc-stock'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Metres. The bit, blade or nozzle marks the origin. +Z points toward the operator.
 // For grips, local +Y runs up the handle and +Z exits toward the heel of the hand.
 export type ToolInput = {
+  cutPipe?:boolean, bendPipe?:number,
+  stride?:number,lateral?:number,forward?:number,
   sand?:boolean,dig?:number,tipOut?:number,wallDistance?:number,wallYaw?:number,
-  seat?:{roll:number,progress:number}, contactPose?:HammerContact, tool: string, moving: number, crouch: number, use: boolean, pulse: number,
+  seat?:{roll:number,progress:number,length?:number}, contactPose?:HammerContact, tool: string, moving: number, crouch: number, use: boolean, pulse: number,
   distance: number, time: number, charge: number, grounded: boolean, tilt: number, roll: number,
   bladeWidth?: number, pointed?: boolean, sprayColor?: string|number, level?: number, placed?:boolean, gang?:1|2, loaded?:boolean, flick?:number, windup?:number
 }
@@ -25,6 +33,7 @@ export interface WorkingTool {
   right:Grip
   left?:Grip
   action:(s:ToolInput, squeeze:number)=>void
+  stock?:T.Group
   pack?:(amount:number)=>void
   end:T.Vector3
 }
@@ -139,7 +148,18 @@ export type PowerKit={
   battery:(x:number,y:number,z:number,rx?:number,large?:boolean)=>T.Group
 }
 
-export function buildTool(id:string):WorkingTool {
+// In an inspection copy the level can turn freely. Project the world's up
+// direction onto the two vial axes without changing the held tool's state.
+export function previewLevel(root:T.Object3D,orientation:T.Quaternion){
+  const bubble=root.getObjectByName('Spirit bubble')!
+  const {x,y,z,w}=orientation
+  const incline=2*(x*y+w*z)
+  bubble.position.x=T.MathUtils.clamp(incline*.18,-.023,.023)
+  const vertical=T.MathUtils.clamp((1-2*(x*x+z*z))*.12,-.008,.008)
+  for(const name of ['Left plumb bubble','Right plumb bubble'])root.getObjectByName(name)!.position.y=vertical
+}
+
+export function buildTool(id:string,inHand=false,owner?:T.Object3D):WorkingTool {
   const root=new T.Group()
   root.name='Operator / '+id
   const red=surface(0xbd241b,.44), darkRed=surface(0x771b18,.58)
@@ -185,6 +205,15 @@ export function buildTool(id:string):WorkingTool {
     case 'driver':
     case 'drill': drill18(kit,id==='drill');break
     case 'grinder': grinder18(kit);break
+    case 'db': {
+      const cabinet=dbModel()
+      cabinet.position.z=.100
+      root.add(cabinet)
+      tool.right=grip([.221,-.018,.079],0,0,0,.016,'auxiliary')
+      tool.left=grip([-.221,-.018,.079],0,0,0,.016,'auxiliary')
+      tool.action=s=>{root.visible=!s.placed}
+      break
+    }
     case 'box': {
       // Carry the same mouldings used at installation. The tool origin is the
       // rear bearing face, 35 mm behind the installed wall datum.
@@ -240,28 +269,61 @@ export function buildTool(id:string):WorkingTool {
       rod(root,alloy,.015,.015,.037,[0,-.147,.135],0)
       rod(root,yellow,.022,.022,.042,[0,-.17,.135],0)
       for(let i=0;i<6;i++)rod(root,rubber,.019,.019,.003,[0,-.19-.005*i,.135],0)
-      pipe(root,surface(0x406d59),[[0,-.211,.135],[.01,-.33,.15],[-.05,-.51,.18],[-.25,-.67,.45]],.011)
+      const tail=pipe(root,surface(0x406d59),[[0,-.211,.135],[.01,-.33,.15],[-.05,-.51,.18],[-.25,-.67,.45]],.011)
+      tail.name='Hose · supply line'
+      const collar=pivot(root,'Hose · free coupling',-.25,-.67,.45)
+      collar.quaternion.setFromUnitVectors(v(0,1,0),v(-.20,-.16,.27).normalize())
+      rod(collar,rubber,.014,.013,.024,[0,-.008,0],0)
+      rod(collar,yellow,.018,.018,.023,[0,.009,0],0)
+      rod(collar,steel,.012,.014,.009,[0,.025,0],0)
+      rod(collar,slit,.009,.009,.001,[0,.0296,0],0)
       tool.right=grip([0,-.074,.129],-.12,0,0,.0215)
       tool.action=(_,k)=>{trigger.rotation.x=-.30*k}
       break
     }
     case 'level': {
-      const bubble=pivot(root,'Spirit bubble',0,0,.019)
-      form(root,bright,[.020,.010,.012],[0,0,0],.0049)
+      const fluid=surface(0xbde525,.34,0),glass=surface(0xeaffd1,.12,0)
+      fluid.transparent=glass.transparent=true
+      fluid.depthWrite=glass.depthWrite=false
+      fluid.opacity=.46;glass.opacity=.16
+      fluid.side=T.DoubleSide
+      const air=surface(0xfaffdf,.15,0)
+      // Darker grazing angles outline the meniscus through the tinted liquid.
+      finishes.set(air,{kind:'bubble'})
+      air.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+          float facingAir=abs(dot(normal,geometryViewDir));
+          outgoingLight=mix(vec3(.045,.061,.012),outgoingLight,smoothstep(.04,.58,facingAir));
+          #include <opaque_fragment>`)
+      }
+      const bubble=pivot(root,'Spirit bubble',0,.002,.018)
+      piece(bubble,air,new T.CapsuleGeometry(.0053,.0068,12,40),[0,0,0],0,0,half)
+      // Thin rings leave the bore open even when looking down the vial.
+      const vial=(x:number,r:number,length:number,mark:number)=>{
+        const horizontal=x===0
+        const turn=horizontal?half:0
+        rod(root,fluid,r-.001,r-.001,length,[x,0,.018],0,0,turn,64)
+        rod(root,glass,r,r,length,[x,0,.018],0,0,turn,64)
+        for(const offset of [-mark,mark]){
+          const at:Point=horizontal?[offset,0,.018]:[x,offset,.018]
+          piece(root,slit,new T.TorusGeometry(r+.00005,.00049,10,64),at,horizontal?0:half,turn)
+        }
+      }
+      vial(0,.01,.075,.011)
+      form(root,red,[.455,.011,.036],[0,-.021,.018],.002)
+      form(root,bright,[.435,.002,.034],[0,-.027,.018],.0004)
       for (const sign of [-1,1]) {
-        form(root,red,[.455,.011,.036],[0,sign*.021,.018],.002)
-        form(root,bright,[.435,.002,.034],[0,sign*.027,.018],.0004)
+        // Upper sight opening over the horizontal vial.
+        form(root,red,[.1925,.011,.036],[sign*.13125,.021,.018],.002)
+        form(root,bright,[.1825,.002,.034],[sign*.12625,.027,.018],.0004)
         form(root,rubber,[.020,.056,.039],[sign*.225,0,.018],.004)
         form(root,red,[.129,.033,.026],[sign*.107,0,.018],.001)
         form(root,nylon,[.015,.034,.031],[sign*.207,0,.018],.001)
         form(root,nylon,[.009,.034,.032],[sign*.04,0,.018],.002)
-        rod(root,green,.009,.009,.032,[sign*.185,0,.018],0)
-        for(const offset of [-.007,.007]) rod(root,slit,.0092,.0092,.001,[sign*.185,offset,.018],0)
-        rod(root,slit,.0103,.0103,.0014,[sign*.011,0,.018],0,0,half)
+        vial(sign*.185,.009,.032,.007)
+        const plumb=pivot(root,sign<0?'Left plumb bubble':'Right plumb bubble',sign*.185,.008,.018)
+        piece(plumb,air,new T.CapsuleGeometry(.00435,.0028,10,32),[0,0,0])
       }
-      const tube=green.clone()
-      tube.transparent=true;tube.opacity=.79;tube.depthWrite=false
-      rod(root,tube,.010,.010,.075,[0,0,.018],0,0,half)
       decal(root,'AXIS','ALU   /   450',.068,.022,[-.10,0,.0314],0,0,0,'#a81518')
       tool.right=grip([.135,0,.018],0,0,half,.024,'auxiliary')
       tool.left=grip([-.135,0,.018],0,0,-half,.024,'auxiliary')
@@ -271,16 +333,24 @@ export function buildTool(id:string):WorkingTool {
     case 'pvc': {
       // The midpoint of the wall-facing tangent is the placement contact.
       // Match the open 20 mm section and 1.75 mm wall of the installed run.
-      const radius=.010, bore=radius-.00175, span=.2
-      const conduit=pivot(root,'Cut PVC-U · 20 mm',0,0,radius)
+      const radius=.010, bore=radius-.00175, span=stockLength/2
+      const conduit=pivot(root,'3 m PVC-U · 20 mm',0,0,radius)
       conduit.rotation.z=-half
+      tool.stock=conduit
+      tool.action=s=>{
+        const length=s.seat?.length??stockLength
+        // Short offcuts are already visible in the chase. Avoid showing a
+        // second piece suspended between two hands wider than the offcut.
+        conduit.visible=length>=.32
+        conduit.scale.y=Math.min(stockLength,length)/stockLength
+      }
       const pvc=surface(0xdcdfe0,.39,0)
       pvc.vertexColors=true
       // A single continuous profile folds around both saw cuts and returns
       // through the bore. Neither end is capped, even deep inside the tube.
       const section=[
         [-span+.00018,radius-.0002],[-span+.00024,radius-.00007],
-        [-span+.00038,radius],[span-.00038,radius],
+        [-span+.00038,radius],...Array.from({length:29},(_,i)=>[-span+(i+1)*.1,radius]),[span-.00038,radius],
         [span-.00024,radius-.00007],[span-.00018,radius-.0002],
         [span-.00018,bore+.00014],[span-.00024,bore+.00004],[span-.00035,bore],
         [span-.004,bore],[span-.021,bore],[0,bore],
@@ -303,7 +373,7 @@ export function buildTool(id:string):WorkingTool {
         colors.setXYZ(i,shade,shade,shade)
         // Wrap the printing around the cylinder. Put the UV seam against
         // the wall, so the operator always sees the full diameter marking.
-        uv.setXY(i,inside?0:(pos.getY(i)+span)/(2*span),1-uv.getX(i))
+        uv.setXY(i,inside?0:pos.getY(i)/.5+.5,1-uv.getX(i))
       }
       geo.setAttribute('color',colors)
       part.rotation.y=Math.PI
@@ -323,72 +393,23 @@ export function buildTool(id:string):WorkingTool {
         g.textAlign='center'
         g.textBaseline='middle'
         g.font='bold 30px monospace'
-        g.fillText('PVC-U   Ø20 × 1.75 mm',1024,161)
+        g.fillText('PVC-U   Ø20 × 1.75 mm   3 m',1024,161)
         g.fillStyle='#8296a0'
         for(const x of [70,88,1960,1978]) g.fillRect(x-3,0,6,c.height)
-        for(const y of [134,187]) g.fillRect(739,y,570,2)
+        for(const y of [134,187]) g.fillRect(703,y,642,2)
         const map=new T.CanvasTexture(c)
         map.colorSpace=T.SRGBColorSpace
         map.anisotropy=8
+        map.wrapS=T.RepeatWrapping
         pvc.map=map
       }
       tool.right=grip([.127,0,radius],0,0,-half,radius,'auxiliary')
       tool.left=grip([-.127,0,radius],0,0,-half,radius,'auxiliary')
       break
     }
-    case 'spring': {
-      const points:Point[]=[]
-      // A close wound helix follows the bent spine. Each turn is in its
-      // local normal and binormal plane rather than a stack of floating rings.
-      const path=new T.CatmullRomCurve3([v(-.098,-.18,.043),v(-.112,-.014,.01),v(-.056,.055,0),v(.018,.014,.018),v(.024,-.188,.07)])
-      const n=197*10
-      const frames=path.computeFrenetFrames(n,false)
-      for(let i=0;i<=n;i++) {
-        const a=i*.2*Math.PI
-        const pt=path.getPointAt(i/n).addScaledVector(frames.normals[i],.0065*Math.sin(a)).addScaledVector(frames.binormals[i],.0065*Math.cos(a))
-        points.push([pt.x,pt.y,pt.z])
-      }
-      pipe(root,steel,points,.00135,n)
-      piece(root,alloy,new T.TorusGeometry(.009,.0015,8,32),[.024,-.197,.07])
-      rod(root,alloy,.007,.004,.021,[-.098,-.185,.043],0)
-      tool.right=grip([.02784,-.101,.04825],-.243,0,-.065,.00785)
-      tool.left=grip([-.11249,-.086,.02391],-.20,0,.141,.00785)
-      break
-    }
-    case 'cutter': {
-      // V blade and opposing rounded anvil share the same steel pivot.
-      const jaw=pivot(root,'Blade pivot',0,-.035,.010)
-      plate(root,steel,[[-.022,-.025],[-.036,-.006],[-.034,.024],[-.023,.034],[.021,.034],[.023,.021],[-.010,.021],[-.019,.011],[-.019,-.006],[.018,-.029],[.017,-.052],[-.017,-.052]],.015,[0,0,.010])
-      plate(jaw,bright,[[-.011,-.012],[-.018,.027],[-.003,.047],[.022,.031],[.012,-.015]],.004,[0,0,.011])
-      plate(jaw,alloy,[[-.010,-.050],[-.010,.001],[.009,.003],[.016,-.046]],.011,[0,0,0])
-      form(jaw,red,[.021,.107,.023],[.015,-.089,0],.009,0,0,.05)
-      form(root,red,[.022,.125,.026],[-.021,-.099,.010],.009,0,0,-.075)
-      rod(root,alloy,.010,.010,.026,[0,-.035,.010])
-      rod(root,steel,.006,.006,.03,[0,-.035,.010],half,0,0,6)
-      tool.right=grip([.004,-.105,.01],0,0,.048,.025)
-      tool.action=(_,k)=>{jaw.rotation.z=.20-.275*k;tool.right.p.x=.004-.010*k}
-      break
-    }
-    case 'trowel': {
-      plate(root,steel,[[0,0],[.035,.090],[.043,.135],[.036,.15],[-.036,.15],[-.043,.135],[-.035,.09]],.002,[0,0,0],half)
-      pipe(root,alloy,[[0,.004,.086],[0,.009,.123],[0,.038,.145],[0,.042,.175]],.006)
-      rod(root,bright,.015,.016,.016,[0,.042,.177])
-      turned(root,surface(0x935736,.52),[[.183,.013],[.189,.016],[.2,.015],[.234,.019],[.263,.018],[.288,.014],[.294,.017],[.301,.014],[.303,0]],[0,.042,0])
-      rod(root,alloy,.013,.013,.004,[0,.042,.302])
-      const mix=pivot(root,'Wet mortar',0,.01,.085)
-      const mound=clod()
-      mix.add(mound)
-      tool.action=s=>{
-        mix.visible=!!s.loaded
-        const slide=T.MathUtils.smoothstep(s.flick??-1,.086,.146)
-        mix.position.set(.024*slide,.012,.09-.028*slide)
-        mix.rotation.x=-.12*slide
-        mix.scale.set(1.05+.28*slide,.82+.16*slide,1.36-.4*slide)
-        tool.end.copy(mix.position)
-      }
-      tool.right=grip([0,.042,.242],-half,0,0,.018,'auxiliary')
-      break
-    }
+    case 'spring': bendingSpring(kit,inHand);break
+    case 'cutter': pipeShears(kit);break
+    case 'trowel': brickTrowel(kit);break
     case 'tape': {
       form(root,rubber,[.079,.079,.049],[0,.015,.03],.020)
       form(root,yellow,[.074,.069,.052],[0,.018,.03],.018)
@@ -403,108 +424,24 @@ export function buildTool(id:string):WorkingTool {
       tool.action=(_,k)=>{strip.scale.x=.13+.87*k;tool.end.set(-.02-.23*strip.scale.x,-.016,.03)}
       break
     }
-    case 'shovel': {
-      const axis=.028,bar=1.031,hand=.61,shaftRadius=.018,barRadius=.019
-      // Form the rolled cheeks, rear step, flutes and tapered socket seat
-      // from one pressed steel sheet. Its ground edge stays at the tool tip.
-      const blade=new T.BufferGeometry(),skin=surface(0xffffff,.42,.71)
-      const xyz:number[]=[],colour:number[]=[],tris:number[]=[]
-      const cols=64,rows=36,stride=cols+1,layer=stride*(rows+1)
-      const smooth=T.MathUtils.smoothstep,gauss=(x:number)=>Math.exp(-x*x)
-      const shade=new T.Color(),worn=new T.Color(0xd0cec4)
-      function quad(a:number,b:number,c:number,d:number){tris.push(a,b,c,a,c,d)}
-      for(const face of [0,1])for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
-        const u=2*i/cols-1,t=j/rows,a=Math.abs(u),lip=smooth(a,.80,1)
-        const edge=smooth(t,0,.30),rear=smooth(t,.72,1)
-        const x=u*(.106-.006*rear),z=t*.251+.008*a**6*(1-t)-.014*rear*a**8
-        const scoop=(.008*u*u+.035*lip)*edge+.012*rear
-        const ridge=.025*smooth(t,.46,.86)*gauss(u/.18)
-        const flutes=.0038*gauss((a-.49)/.076)*smooth(t,.18,.4)*(1-rear)
-        xyz.push(x,scoop+ridge+flutes-face*(.0008+.002*smooth(t,0,.056)),z)
-        const wear=(1-smooth(t,0,.105))*.74+lip*.14
-        shade.setHex(0x697077).lerp(worn,wear)
-        shade.multiplyScalar(.96+.076*Math.sin(i*42+j*.23)+.035*Math.cos(i*13.4-j*.77))
-        colour.push(shade.r,shade.g,shade.b)
-        const k=face*layer+j*stride+i
-        if(i&&j){
-          if(face)quad(k-stride-1,k-stride,k,k-1)
-          else quad(k-stride-1,k-1,k,k-stride)
-        }
-        if(face)continue
-        if(!j&&i)quad(k-1,k,k+layer,k-1+layer)
-        if(j===rows&&i)quad(k,k-1,k-1+layer,k+layer)
-        if(!i&&j)quad(k,k-stride,k-stride+layer,k+layer)
-        if(i===cols&&j)quad(k-stride,k,k+layer,k-stride+layer)
-      }
-      blade.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
-      blade.setAttribute('color',new T.Float32BufferAttribute(colour,3))
-      blade.setIndex(tris);blade.computeVertexNormals();skin.vertexColors=true
-      piece(root,skin,blade,[0,0,0])
-      turned(root,alloy,[[.184,0],[.19,.011],[.215,.020],[.242,.023],[.274,.022],
-        [.332,.020],[.337,.021],[.34,.021],[.341,.017]],[0,axis,0])
-      for(const side of [-1,1]){
-        form(root,steel,[.064,.009,.024],[side*.053,.014,.243],.004)
-        for(let i=0;i<5;i++)form(root,alloy,[.003,.002,.018],[side*(.032+i*.010),.018,.243],.0008)
-      }
-      // Sealed ash. Grain follows the length of the shaft and darkens
-      // where it meets the collars. Keep a constant radius under the hand.
-      const ash=surface(0xffffff,.64,.015),wood=new T.CylinderGeometry(shaftRadius,shaftRadius,.56,72,48)
-      const pos=wood.getAttribute('position'),grain=new T.BufferAttribute(new Float32Array(pos.count*3),3)
-      for(let i=0;i<pos.count;i++){
-        const theta=Math.atan2(pos.getX(i),pos.getZ(i)),y=pos.getY(i)
-        const line=theta+.023*Math.sin(y*12+theta*2)+.014*Math.sin(y*19+theta*4)
-        shade.setHex(0xb07d4f).multiplyScalar((1+.10*Math.sin(26*line)+.068*Math.cos(45*line)+.08*Math.sin(9*line))*
-          (1-.32*smooth(Math.abs(y),.226,.271)))
-        grain.setXYZ(i,shade.r,shade.g,shade.b)
-      }
-      wood.setAttribute('color',grain);ash.vertexColors=true
-      piece(root,ash,wood,[0,axis,hand],half)
-      turned(root,red,[[.86,.017],[.861,.021],[.865,.022],[.891,.022],[.908,.019],[.915,.012],[.916,0]],[0,axis,0])
-      for(const z of [.303,.88]){
-        rod(root,nylon,.007,.007,.045,[0,axis,z],0)
-        rod(root,steel,.005,.005,.046,[0,axis,z],0)
-      }
-      // Open D yoke: the crossbar is its own straight spindle. No spline
-      // spans the finger opening or bulges through the grip centre.
-      for(const s of [-1,1]){
-        pipe(root,red,[[s*.006,axis,.897],[s*.022,axis,.918],[s*.064,axis,.949],
-          [s*.078,axis,.976],[s*.078,axis,bar]],.012,24)
-        rod(root,red,.020,.020,.023,[s*.077,axis,bar],0,0,half)
-        rod(root,darkRed,.014,.014,.002,[s*.089,axis,bar],0,0,half)
-        rod(root,steel,.006,.006,.002,[s*.090,axis,bar],0,0,half)
-        for(const x of [.054,.058,.062])rod(root,nylon,.0194,.0194,.0016,[s*x,axis,bar],0,0,half)
-      }
-      rod(root,rubber,barRadius,barRadius,.136,[0,axis,bar],0,0,half,48)
-      tool.right=grip([0,axis,bar],0,0,-half,barRadius)
-      tool.left=grip([0,axis,.668],-half,0,0,shaftRadius)
-      const sand=shovelLoad()
-      root.add(sand)
-      tool.action=s=>{
-        const load=s.dig??0,tip=s.tipOut??0
-        const amount=tip>0?1-T.MathUtils.smoothstep(tip,.31,.60):
-          load>0?T.MathUtils.smoothstep(load,.28,.54):s.sand?1:0
-        sand.visible=amount>.01
-        sand.scale.set(.73+amount*.27,Math.max(.01,amount),.7+.3*amount)
-        sand.position.z=tip?-.082*(1-amount):.04*(1-amount)
-      }
-      break
-    }
+    case 'shovel': siteShovel(kit);break
     default: throw Error('No held tool model for '+id)
   }
   // Rotation about the actual spindle leaves the hand centre on the
   // handle. A side handle, a D crossbar and a shaft need different rolls.
   const roll:Record<string,[number,number?]>={
     spring:[.43,-.38],cutter:[.035],spray:[.08],hammer:[-.25,-.13],
-    box:[-.205],level:[-.85,.85],trowel:[-2.65],hose:[.19],tape:[.03],
-    drill:[-.08],driver:[-.11],shovel:[.36,-1.305],grinder:[2.35,.68],pvc:[.34,.73]
+    db:[-.35,.35],box:[-.205],level:[-.85,.85],trowel:[-2.65],hose:[.19],tape:[.03],
+    drill:[-.08],driver:[-.11],shovel:[-1.26,-1.23],grinder:[2.35,.68],pvc:[.34,.73]
   }
   const up=new T.Vector3(0,1,0),[right,left=0]=roll[id]
   tool.right.q.multiply(new T.Quaternion().setFromAxisAngle(up,right))
   tool.left?.q.multiply(new T.Quaternion().setFromAxisAngle(up,left))
   batch(root)
+  finishTool(root,id,owner)
   root.traverse(o=>{
     if(o instanceof T.Mesh) {
-      o.castShadow=true
+      o.castShadow=id!=='level'||!o.material.transparent
       o.receiveShadow=true
       o.raycast=()=>{}
     }

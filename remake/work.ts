@@ -1,22 +1,25 @@
 import * as T from 'three'
+import {cutList,cutMessage} from './pvc-stock'
 import { World, Aim, disposeGroup } from './world'
 import { clamp, Outlet, widthOf } from './plan'
-import { Fit, install, saddles } from './installation'
+import { Fit, finishPlaced, install, saddles } from './installation'
 import {bedding} from './mortar'
 import {Film,Throws} from './slurry'
 import {HammerContact} from './contact'
 import {Fixings} from './fixings'
 import {FreePVC} from './free-pvc'
+import {Distribution,type Cabinet} from './distribution'
+import {dbBottom,dbRequired} from './db-spec'
 import {FreeBoxes} from './free-boxes'
 import {BoxPreview} from './box-preview'
 import {SprayPaint,type Stroke} from './spray'
 import { pipeZ, route, surveyGrid, readSurvey, distanceToRun, supportSpans } from './route'
 export const tools=[
   ['spring','Spring','Bend and seat PVC'],['cutter','Cutter','Cut conduit to length'],['spray','Spray','Mark a surface'],
-  ['hammer','Hammer','Break masonry anywhere in reach'],['box','Box','Fit 1G or 2G in your own recess'],['level','Level','Correct the angle'],
-  ['trowel','Trowel','Hold and release in green'],['hose','Hose','Dampen the clay'],['tape','Measure','Select two points'],
+  ['hammer','Hammer','Break masonry anywhere in reach'],['box','Box','Fit a 1G, 2G or marked DB-01'],['level','Level','Correct the angle'],
+  ['trowel','Trowel','Hold and release in green'],['hose','Hose','Spray surfaces and crew'],['tape','Measure','Select two points'],
   ['drill','Drill','Bore a pilot hole'],['driver','Driver','Secure a wall fixing'],['shovel','Shovel','Move aggregate'],
-  ['grinder','Grinder','Cut a narrow chase'],['pvc','PVC','Fit a pipe in your own chase']
+  ['grinder','Grinder','Cut a narrow chase'],['pvc','PVC','3 m stock · fit PVC to your chase']
 ]
 export const keys=['1','2','3','4','5','6','7','8','9','0','V','B','G','L']
 export type Job=Fit & {marked:boolean,levelled:boolean}
@@ -67,10 +70,15 @@ const v=(x:number,y:number,z=0)=>new T.Vector3(x,y,z)
 export class Work{
   jobs:Job[]=[];art:T.Group[]=[];guides=new T.Group()
   private markings=new SprayPaint()
+  // The planner draws on its own overlay. Auto-assignment, saves and live
+  // work only see committed paint, even if an existing job finishes nearby.
+  draftPen?:SprayPaint
+  private get pen(){return this.draftPen??this.markings}
+  allocateSprayRun(){return this.markings.allocateRun()}
   get marks(){return this.markings.root}
   get paint():Stroke[]{return this.markings.paint}
   get markRevision(){return this.markings.revision}
-  sprayMode:0|1|2=0
+  sprayMode:0|1|2|3=0
   private sprayOutline=new BoxPreview()
   releasedSprays(){return this.markings.takeReleased()}
   reserveSprayRun(id:number){this.markings.reserve(id)}
@@ -79,9 +87,16 @@ export class Work{
   fixings=new Fixings()
   boxes=new FreeBoxes(this)
   pvc=new FreePVC(this)
+  db=new Distribution(this)
+  get dbTarget(){
+    if(!this.contact||!this.db.items.length)return
+    const d=this.db.at(this.contact,.024)
+    if(d&&(this.contact.local.y>=d.y-dbBottom-(d.placed?.33:.035)||
+      this.tool==='trowel'&&d.pipes===6&&!this.db.complete(d)))return d
+  }
   private ordered=false
   private customSize=false
-  get freeBox(){return this.tool==='box'&&this.aimed<0}
+  get freeBox(){return this.tool==='box'&&this.aimed<0&&!this.dbTarget}
   get boxGang(){return this.freeBox?this.boxes.over?.gang??this.boxes.gang:this.outlets[this.aimed>=0?this.aimed:this.selected].gang}
   changeBox(){
     const gang=this.boxGang===1?2:1
@@ -115,6 +130,8 @@ export class Work{
   selected=0;removed=0;guided=false;blade=.05;roll=0;tilt=0;pointed=false
   spray=0xf75722; pulse=0;charge=0;held=0;cooldown=0;repeat=0;working=false;tool='hammer'
   atStation=false;holdStopped=false;
+  cutPipe=false
+  bendPipe=0
   private drilling?:{wall:Aim['wall'],back:boolean,x:number,y:number,time:number}
   contact:Aim|null=null; reach='';fit=0;aimed=-1
   constructor(public world:World,public report:(msg:string)=>void,public fx:(s:string)=>void){
@@ -132,8 +149,8 @@ export class Work{
   get done(){return this.jobs.every((j,i)=>j.cut&&j.pipe&&j.bent&&this.progress(i)===9)}
   wall(o:Outlet){return this.world.walls.find(w=>w.spec.id===o.wall)!}
   reset(jobs?:Job[],strokes:Stroke[]=[],removed=0,films?:(number[]|null)[]){
-    this.contact=null;this.aimed=-1;this.ordered=this.customSize=false;this.boxes.restore();this.pvc.restore()
-    this.toss=null;this.flick=-1;this.throws.clear();this.crewPours.clear();this.beds.clear();this.supports.clear();this.pouring=-1
+    this.contact=null;this.aimed=-1;this.ordered=this.customSize=false;this.db.restore();this.boxes.restore();this.pvc.restore([],true)
+    this.toss=null;this.flick=-1;this.throws.clear();this.throws.contacts=this.world.physics?.frame();this.crewPours.clear();this.beds.clear();this.supports.clear();this.pouring=-1
     this.cancel();this.repeat=0;this.selected=0;this.removed=removed
     this.jobs=jobs?structuredClone(jobs):this.outlets.map(emptyJob)
     this.art=[]
@@ -168,7 +185,8 @@ export class Work{
   refresh(i:number){
     const o=this.outlets[i],w=this.wall(o)
     if(this.art[i])disposeGroup(this.art[i])
-    this.art[i]=install(o,this.jobs[i],w.spec)
+    this.art[i]=install(o,{...this.jobs[i],ports:this.pvc.used(-i-1)},w.spec,w)
+    finishPlaced(this.art[i],this.world)
     w.objects.add(this.art[i]);w.root.updateMatrixWorld(true)
   }
   private bed(i:number,record?:number[]){
@@ -205,7 +223,7 @@ export class Work{
   }
   private crewPours=new Set<number>()
   get casting(){return this.pouring>=0}
-  get settling(){return this.casting||this.crewPours.size>0||this.boxes.settling||this.pvc.settling}
+  get settling(){return !!this.toss||this.db.settling||this.casting||this.crewPours.size>0||this.boxes.settling||this.pvc.settling}
   applying(i:number){return this.pouring===i||this.crewPours.has(i)}
   openingTarget(i:number){return this.opening[i].next}
   private pour(i:number,hit:Aim,cast:number,source?:()=>T.Vector3){
@@ -248,6 +266,7 @@ export class Work{
     }
     this.throws.tick(dt)
     this.boxes.tickCrew(dt)
+    this.db.tick(dt)
     this.washDelay-=dt
     for(const [i,bed] of this.beds){
       const j=this.jobs[i]
@@ -316,18 +335,23 @@ export class Work{
   equip(tool:string){
     if(this.toss&&tool!=='trowel'){this.toss=null;this.pouring=-1;this.flick=-1}
     if(tool!=='box'){this.boxes.show(null);this.customSize=false}
-    this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.24;this.fx('equip')
+    if(tool!=='pvc'&&this.pvc.mode!=='wall'){
+      if(this.pvc.start)this.pvc.adjust(null)
+      this.pvc.mode='wall'
+    }
+    this.cancel();this.contact=null;this.aimed=-1;this.pulse=0;this.tool=tool;this.cooldown=.115;this.fx('equip')
     if(tool!=='tape'){this.tape=null;this.measured='';while(this.ruler.children.length)disposeGroup(this.ruler.children[0])}
   }
-  cancel(){this.drilling=undefined;this.sprayOutline.update(null,1,false);this.atStation=this.holdStopped=false;this.held=this.charge=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.markings.end()}
+  cancel(){this.db.preview.hide();this.drilling=undefined;this.sprayOutline.update(null,1,false);this.atStation=this.holdStopped=false;this.held=this.charge=this.bendPipe=0;if(this.tool!=='hammer')this.repeat=0;this.working=false;this.pen.end()}
   addMark(stroke:Stroke){
     const wall=this.world.walls.find(w=>w.spec.id===stroke.id)
     if(wall)this.markings.add(stroke,wall)
   }
-  mark(hit:Aim){this.markings.mark(hit,this.spray)}
-  cut(hit:Aim,crew=false){
+  mark(hit:Aim){this.pen.mark(hit,this.spray)}
+  cut(hit:Aim,crew=false,crewRadius=.038){
     const {wall,local:p}=hit
-    const r=crew?.038:this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
+    const r=crew?crewRadius:this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
+    if(this.db.protectedAt(wall,p.x,p.y,hit.back,r))return
     const before=this.stage
     let d=0
     if(hit.render){
@@ -389,7 +413,7 @@ export class Work{
         }
       }
       if(this.aimed<0)this.ordered=false
-      this.boxes.show(!this.reach&&this.aimed<0?hit:null)
+      this.boxes.show(!this.reach&&this.aimed<0&&!this.dbTarget?hit:null)
       return
     }
     // Select the pipe centre at the sightline intersection. A deep chamber
@@ -406,13 +430,17 @@ export class Work{
       return
     }
     // A casing is presented to the mouth of a recess, not to the deepest web.
-    if(!hit.back&&['cutter','level','spring','trowel','hose'].includes(t)){
+    if(!hit.back&&['cutter','level','spring','trowel'].includes(t)){
       const relative=wall.root.worldToLocal(this.world.camera.position.clone())
       const factor=relative.z/(relative.z-p.z)
       if(p.z<0&&factor>0&&factor<=1){
         d*=factor;p.lerpVectors(relative,p.clone(),factor)
         hit.distance=d;hit.world=wall.root.localToWorld(p.clone())
       }
+    }
+    if(this.dbTarget&&['cutter','level','spring','trowel'].includes(t)){
+      this.reach=d<.16?'Step back':d>(t==='trowel'?1.8:1.3)?'Move closer':''
+      return
     }
     let best=.19
     if(!hit.back)for(const [i,o] of this.outlets.entries()){
@@ -421,7 +449,7 @@ export class Work{
       const err=Math.min(Math.hypot(p.x-o.x,p.y-o.y),t==='hammer'||t==='grinder'||this.jobs[i].pipe?run:Infinity)
       if(err<best){best=err;this.aimed=i}
     }
-    const [near,far]=t==='hammer'?[.18,1.29]:t==='grinder'?[.42,.84]:t==='spray'?[.12,2.4]:t==='tape'?[0,7]:t==='hose'?[.18,4.2]:['drill','driver'].includes(t)?[.42,.86]:t==='trowel'?[.22,1.8]:[.22,.675]
+    const [near,far]=t==='hammer'?[.18,this.hammer.reach]:t==='grinder'?[.42,.84]:t==='spray'?[.12,2.4]:t==='tape'?[0,7]:t==='hose'?[.18,4.2]:['drill','driver'].includes(t)?[.42,.86]:t==='trowel'?[.22,1.8]:[.22,.675]
     this.reach=d<near?'Step back':d>far?'Move closer':!['hammer','tape','grinder','hose','spray','drill','driver'].includes(t)&&this.aimed<0?'Aim inside the guide':''
     if(!this.reach&&this.aimed>=0&&best>((t==='driver'||t==='drill')?.052:.114)&&!['spray','hammer','hose','tape','grinder','drill','driver'].includes(t))this.reach='Aim inside the guide'
   }
@@ -431,26 +459,81 @@ export class Work{
     if(!a)return this.tool==='tape'&&this.measured?this.measured:this.world.barrier?this.reach:''
     if(this.tool==='tape'&&this.measured)return this.measured
     if(this.reach)return this.reach+' · '+a.distance.toFixed(2)+' m'
+    if(this.tool==='spray'&&this.sprayMode===3)return this.db.issue(a)||'DB-01 · 11 cm deep · 6 lower entries'
+    const panel=this.dbTarget
+    if(panel&&['box','cutter','level','spring','trowel','pvc'].includes(this.tool)){
+      const step=this.db.step(panel)
+      if(typeof step==='string')return step
+      if(!step)return 'DB-01 · 6 / 6 PVC fitted'
+      return step.stage===4?'DB-01 · '+(this.db.angle(panel)*180/Math.PI).toFixed(1)+'° · Hold to level':step.label
+    }
     if(this.freeBox)return this.boxes.feedback
     if(this.freePipe)return this.pvc.readout(a)
     if((this.tool==='hammer'||this.tool==='grinder')&&this.boxes.near(a,this.tool==='hammer'?.024:.012))return 'Box here · 5 to lift'
     if((this.tool==='hammer'||this.tool==='grinder')&&this.pvc.near(a,this.tool==='hammer'?.065:.032))return 'PVC here · L then R to lift'
-    if(this.tool==='hammer'&&this.hammer.blocked&&this.held>.28)return 'Shaft obstructed · adjust angle'
+    if(this.tool==='hammer'&&this.hammer.blocked&&!this.hammer.feeding&&this.held>.28)return 'Shaft obstructed · adjust angle'
     if(this.tool==='hammer'||this.tool==='grinder'){
       if(a.render)return 'Rough render'
-      const d=Math.max(0,Math.round(a.wall.body.contactDepth(a.local.x,a.local.y,a.back)*1000))
+      // A side contact can be much deeper than the first skin at x,y.
+      const depth=this.tool==='hammer'&&this.hammer.strike===a
+        ?a.back?a.wall.spec.depth+a.local.z:-a.local.z
+        :a.wall.body.contactDepth(a.local.x,a.local.y,a.back)
+      const d=Math.max(0,Math.round(depth*1000))
       if(!Number.isFinite(d))return 'No backing'
+      const db=this.db.at(a)
+      if(db)return db.placed?'DB-01 · Installed':d+' / '+Math.round(1000*dbRequired(db.y-dbBottom-a.local.y))+' mm · DB-01'
       if(this.guided&&this.stage===1&&this.aimed===this.selected)return d+' mm deep · '+Math.floor(100*this.runs[this.selected].fraction)+'% of chase clear'
       return d+' mm deep'+(this.guided&&this.aimed>=0?'   /   '+Math.floor(100*this.opening[this.aimed].fraction)+'% clear':'')
     }
     if(this.tool==='level'&&this.aimed>=0)return (this.jobs[this.aimed].angle*180/Math.PI).toFixed(1)+'°'
     return Math.round(a.distance*100)+' cm'
   }
-  update(dt:number,down:boolean,pressed:boolean,released:boolean,canTouch=true){
+  private fitPanel(d:Cabinet,dt:number,pressed:boolean,released:boolean,cast:number){
+    if(this.casting||this.toss)return
+    const step=this.db.step(d)
+    if(!step||typeof step==='string'||this.tool!==steps[step.stage][0]&&!(step.stage===7&&this.tool==='pvc')){
+      if(pressed)this.report(typeof step==='string'?step:step?.label??'DB-01 complete')
+      return
+    }
+    const {stage}=step
+    if(stage===0)return
+    const use=()=>{
+      const issue=this.db.apply(d,stage,()=>this.world.rig.tipWorld(new T.Vector3()),dt)
+      if(issue)this.report(issue)
+      else if(stage!==4||d.level===1){
+        this.pulse=1
+        const next=this.db.step(d)
+        if(typeof next!=='string')this.report(next?.label??'DB-01 complete · 6 PVC entries')
+      }
+    }
+    this.working=true
+    if(stage===3||stage===8){
+      if(!released)return
+      if(!this.loaded){this.report('Mix mortar and refill the pail');return}
+      if((this.contact?.distance??0)>.85&&Math.abs(cast-.5)>.15){this.report('Release in green');return}
+      this.flick=0;this.windup=cast;this.toss=use
+      return
+    }
+    if(stage===6){
+      this.bendPipe=clamp(this.held/.44,0,1)
+      if(this.held<.44)return
+      this.holdStopped=true
+    }else if(!pressed&&stage!==4)return
+    if(stage===5)this.cutPipe=true
+    use()
+  }
+  advanceMaterials(dt:number,showPreview=false){
     this.flow(dt)
-    this.pvc.tick(dt,this.freePipe||this.tool==='hammer'||this.tool==='grinder')
+    this.pvc.tick(dt,showPreview)
+  }
+  update(dt:number,down:boolean,pressed:boolean,released:boolean,canTouch=true){
+    this.advanceMaterials(dt,this.freePipe||this.tool==='hammer'||this.tool==='grinder')
     this.guides.visible=this.guided&&!this.freePipe&&!this.freeBox
     this.cooldown=Math.max(0,this.cooldown-dt);this.pulse=Math.max(0,this.pulse-dt*8)
+    this.cutPipe=false
+    // Holding use away from a fitting must not pre-charge the next bend.
+    if(this.tool==='spring'&&(!this.bendPipe||!this.dbTarget&&this.aimed!==this.selected))this.held=0
+    this.bendPipe=0
     this.working=false
     // Time on a fixing belongs to one physical contact. A spinning motor
     // cannot bank progress in the air or while sweeping past a protected box.
@@ -464,12 +547,15 @@ export class Work{
     const stationRelease=released&&this.atStation
     if(t==='spray'&&this.sprayMode){
       const target=this.reach?null:this.contact
-      this.sprayOutline.update(target,this.sprayMode,!!target&&!this.boxes.near(target,.04))
+      if(this.sprayMode===3)this.db.preview.show(target??undefined,!!target&&!this.db.issue(target))
+      else this.sprayOutline.update(target,this.sprayMode,!!target&&!this.boxes.near(target,.04))
     }
-    if(t==='spray'&&(pressed||!down||!this.contact||this.reach))this.markings.end()
+    if(t==='spray'&&(pressed||!down||!this.contact||this.reach))this.pen.end()
     if(released)this.cancel()
+    // Keep the formed pipe on the spring only until the player withdraws it.
+    if(t==='spring'&&down&&this.holdStopped)this.bendPipe=1
     if(stationRelease)return
-    if(pressed&&['trowel','shovel','hose'].includes(t)){
+    if(pressed&&['trowel','shovel','hose'].includes(t)&&(t!=='hose'||this.world.waterTargets?.atStation!==false)){
       const message=this.world.station.act(t,this.world.ray.ray)
       if(message){
         this.atStation=true;this.pulse=1;this.fx(t);this.report(message)
@@ -480,6 +566,15 @@ export class Work{
     const hit=this.contact
     if(!hit||this.reach||!canTouch){
       if(pressed&&this.reach&&!['hammer','drill','driver','grinder'].includes(t))this.report(this.reach)
+      return
+    }
+    const db=this.dbTarget
+    if(db&&['box','cutter','level','spring','trowel','pvc'].includes(t)){
+      this.fitPanel(db,dt,pressed,released,cast)
+      return
+    }
+    if(['hammer','grinder','drill','driver'].includes(t)&&this.db.protectedAt(hit.wall,hit.local.x,hit.local.y,hit.back,t==='hammer'?.04:.012)){
+      if(pressed)this.report('DB-01 · Fitting in the way')
       return
     }
     if(this.freeBox){
@@ -511,7 +606,7 @@ export class Work{
     if(j&&this.crewPours.has(i)){if(pressed)this.report('Mortar settling');return}
     if(j&&!j.secured&&this.selected!==i){this.selected=i;this.drawGuide()}
     if(t==='hammer'||t==='grinder'){
-      if(t==='hammer'&&this.hammer.blocked)return
+      if(t==='hammer'&&this.hammer.strike!==hit)return
       if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058){this.report('Remove the box first');return}
       if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069){this.report('PVC in this channel');return}
     }
@@ -528,6 +623,15 @@ export class Work{
       if(this.sprayMode){
         if(!pressed)return
         const gang=this.sprayMode
+        if(gang===3){
+          const error=this.db.mark(hit,this.markings,this.spray)
+          if(error){this.report(error);return}
+          this.sprayMode=0;this.db.preview.hide()
+          this.report('DB-01 marked · 11 cm · Assign in Crew or use Hammer')
+          this.holdStopped=down&&!released
+          return
+        }
+        if(this.db.occupies(hit.wall,hit.local.x,hit.local.y,hit.back,.09)){this.report('Keep the box clear of the DB');return}
         if(this.boxes.near(hit,.04)){this.report('A box is already here');return}
         if(!this.markings.stamp(hit,gang,this.spray)){this.report('Keep the box inside the wall');return}
         this.report(gang+'G marked · Draw a line to the box')
@@ -594,7 +698,7 @@ export class Work{
     if(t==='box'&&pressed){
       if(j.mortar>0&&!j.pipe){this.report('Rinse the bedding away first');return}
       if(j.placed){
-        if(j.pipe){this.report('Conduit already connected');return}
+        if(j.pipe||this.pvc.used(-i-1).length||this.pvc.reserved?.(-i-1).length){this.report('Conduit already connected');return}
         const bed=this.beds.get(i)
         if(bed){disposeGroup(bed.mesh);this.beds.delete(i)}
         j.placed=false;j.levelled=false
@@ -612,10 +716,17 @@ export class Work{
     }else if(t==='cutter'&&j.levelled&&!j.cut&&pressed){
       if(this.runs[i].fraction<1){this.report('Incomplete chase');return}
       j.cut=true
-      const length=this.paths[i].slice(1).reduce((n,p,k)=>n+p.distanceTo(this.paths[i][k]),0)
-      if(!source)this.report('PVC cut · '+Math.round(length*1000)+' mm')
-    }else if(t==='spring'&&j.levelled&&j.cut&&!j.bent&&held>.44){
-      j.bent=true;if(!source)this.holdStopped=true;if(!source)this.report('Bend formed · release to withdraw spring')
+      if(!source)this.cutPipe=true
+      if(this.pvc.takeBend(this.paths[i]))j.bent=true
+      if(!source)this.report(j.bent?'PVC cut · Prepared bend fitted':'PVC cut · '+cutMessage(cutList(this.paths[i])))
+    }else if(t==='spring'&&j.levelled&&j.cut&&!j.bent&&!j.pipe){
+      if(!source)this.bendPipe=clamp(held/.44,0,1)
+      if(held<=.44)return
+      j.bent=true
+      if(!source){
+        this.holdStopped=true
+        this.report('Bend formed · release to withdraw spring')
+      }
     }else if(t==='spring'&&j.levelled&&j.bent&&!j.pipe&&pressed){
       this.inspect(i)
       if(this.runs[i].fraction<1){this.report('PVC blocked by masonry');return}
@@ -625,7 +736,11 @@ export class Work{
       j.pipe=true;if(!source)this.report('20 mm PVC seated below the face')
     }
     else{if(pressed&&steps[before][0]!==t&&t!=='trowel')this.report(steps[before][1]);return}
-    if(t!=='level'||j.levelled){this.fx(t);if(!source)this.pulse=1}
+    if(t!=='level'||j.levelled){
+      // The player's shears sound when the blade passes through the pipe.
+      if(t!=='cutter'||source)this.fx(t)
+      if(!source)this.pulse=1
+    }
     this.refresh(i);this.advance();this.drawGuide()
   }
 }

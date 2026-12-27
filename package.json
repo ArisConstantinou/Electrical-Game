@@ -88,6 +88,7 @@
     "test:chisel-performance": "node tests/masonry-removal-clipper.mjs && node tests/masonry-sustained-performance.mjs && node tests/masonry-paint-invalidation.mjs && node tests/debris-update-performance.mjs && node tests/debris-render-boundary.mjs"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "0.12.0",
     "three": "0.185.1"
   },
   "devDependencies": {

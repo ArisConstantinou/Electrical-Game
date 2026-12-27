@@ -1,4 +1,9 @@
+import {gravity,substeps,type ContactFrame} from './physics'
 import * as T from 'three'
+import {NodeMaterial,type Node} from 'three/webgpu'
+import {attribute,cameraProjectionMatrix,cos,dot,float,instanceIndex,max,modelViewMatrix,positionGeometry,
+  sin,smoothstep,uv,varying,vec2,vec4,viewportSize,wgslFn} from 'three/tsl'
+import {usingWebGPU} from './graphics'
 import {type Bond, type Loss, grain} from './fracture'
 import {flake} from './flake'
 
@@ -45,19 +50,56 @@ interface Body {
   spin:T.Vector3
   rest:boolean
   floor:boolean
+  surface:number
+  below:number
   radius:number
   volume:number
   footprint:T.Vector3
 }
 
-// Large fragments keep their own surface. One bounded batch shares a draw
-// between moving and settled plates, with no new mesh objects per impact.
-const limit=72, capacity=196608
-export class Plates {
-  private material=new T.MeshStandardMaterial({vertexColors:true,roughness:.94,flatShading:true})
-  private batch=new T.BatchedMesh(limit,capacity,0,this.material)
-  private items:Body[]=[]
-  private contact=new T.InstancedMesh(new T.PlaneGeometry().rotateX(-Math.PI/2),new T.ShaderMaterial({
+function translucent(){
+  const mat=new NodeMaterial()
+  mat.transparent=true
+  mat.depthWrite=mat.fog=false
+  return mat
+}
+
+// WebGPU point primitives have a fixed size of one pixel. Expand a quad at
+// each centre in clip space to preserve the original projected diameter.
+export function dustCloud(legacy:T.ShaderMaterialParameters){
+  if(!usingWebGPU())return new T.Points(new T.BufferGeometry(),new T.ShaderMaterial(legacy))
+  const plane=new T.PlaneGeometry(),geometry=new T.InstancedBufferGeometry()
+  geometry.setIndex(plane.index)
+  geometry.setAttribute('position',plane.attributes.position)
+  geometry.setAttribute('uv',plane.attributes.uv)
+  geometry.instanceCount=0
+  const project=wgslFn<[Node,Node,Node,Node,Node,Node]>(`
+    fn dustPosition(centre:vec3f,corner:vec2f,diameter:f32,view:mat4x4f,projection:mat4x4f,viewport:vec2f)->vec4f{
+      let eye=view*vec4f(centre,1.);
+      let clip=projection*eye;
+      let pixels=clamp(530.*diameter*projection[1].y/max(.05,-eye.z),1.,200.);
+      return vec4f(clip.xy+corner*(2.*pixels*clip.w)/viewport,clip.zw);
+    }`)
+  const mat=translucent()
+  mat.vertexNode=project(attribute('centre','vec3'),positionGeometry.xy,attribute('diameter','float'),
+    modelViewMatrix,cameraProjectionMatrix,viewportSize)
+  const p=uv().mul(vec2(2,-2)).add(vec2(-1,1))
+  const phase=varying(float(instanceIndex).mul(.65))
+  const wave=sin(p.x.mul(8).add(phase)).mul(cos(p.y.mul(11).sub(phase)))
+  const body=max(dot(p,p).oneMinus(),0)
+  const alpha=varying(attribute<'float'>('strength','float')).mul(body).mul(body).mul(wave.mul(.17).add(.83))
+  mat.fragmentNode=vec4(.76,.49,.32,alpha)
+  return new T.Mesh(geometry,mat)
+}
+
+function contactShadow(){
+  if(usingWebGPU()){
+    const mat=translucent(),p=uv().mul(2).sub(1)
+    mat.toneMapped=false
+    mat.fragmentNode=vec4(.023,.016,.012,smoothstep(.17,1,dot(p,p)).oneMinus().mul(.67))
+    return mat
+  }
+  return new T.ShaderMaterial({
     transparent:true,depthWrite:false,
     vertexShader:`varying vec2 p;
       void main(){
@@ -69,7 +111,17 @@ export class Plates {
         gl_FragColor=vec4(.023,.016,.012,.67*(1.-smoothstep(.17,1.,dot(p,p))));
         #include <colorspace_fragment>
       }`
-  }),limit)
+  })
+}
+
+// Large fragments keep their own surface. One bounded batch shares a draw
+// between moving and settled plates, with no new mesh objects per impact.
+const limit=72, capacity=196608
+export class Plates {
+  private material=new T.MeshStandardMaterial({vertexColors:true,roughness:.94,flatShading:true})
+  private batch=new T.BatchedMesh(limit,capacity,0,this.material)
+  private items:Body[]=[]
+  private contact=new T.InstancedMesh(new T.PlaneGeometry().rotateX(-Math.PI/2),contactShadow(),limit)
   private shade=new T.Matrix4()
   private base=new T.Vector3()
   private matrix=new T.Matrix4()
@@ -78,7 +130,8 @@ export class Plates {
   private serial=0
   private used=0
   private moving=false
-  constructor(group:T.Group,private wall:Bond){
+  private revision=0
+  constructor(group:T.Group,private wall:Bond,private contacts?:ContactFrame){
     this.batch.name='Broken brick faces and detached webs'
     this.batch.raycast=()=>{}
     this.batch.castShadow=this.batch.receiveShadow=true
@@ -123,41 +176,48 @@ export class Plates {
       yaw,d.x<Math.min(d.z,d.y)?Math.PI/2:0,'YXZ'))
     const footprint=new T.Vector3(d.x<Math.min(d.z,d.y)?d.y:d.x,yaw,d.z<Math.min(d.x,d.y)?d.y:d.z)
     const spin=new T.Vector3(this.random()-.5,this.random()-.5,this.random()-.5).multiplyScalar(3.2)
-    this.items.push({geometry,instance,vertices,position,velocity,rotation,spin,landing,radius,rest:false,floor:false,volume:piece.volume,footprint})
+    this.items.push({geometry,instance,vertices,position,velocity,rotation,spin,landing,radius,rest:false,floor:false,surface:0,below:0,volume:piece.volume,footprint})
     batch.setMatrixAt(instance,this.matrix.makeTranslation(position))
     shape.dispose()
   }
   update(dt:number){
-    if(!this.moving)return
+    const revision=this.contacts?.revision??0
+    const wake=revision!==this.revision
+    this.revision=revision
+    if(!this.moving&&!wake)return
     this.moving=false
-    const steps=Math.max(1,Math.ceil(dt*120)), h=dt/steps
+    const steps=substeps(dt), h=dt/steps
     let shades=0
     for(const b of this.items){
-      if(b.floor){
-        const {x,y,z}=b.footprint
-        this.shade.makeRotationY(y).scale(this.base.set(x*1.52,1,z*1.52)).setPosition(b.position.x,.001,b.position.z)
-        this.contact.setMatrixAt(shades++,this.shade)
-      }
-      if(b.rest)continue
-      this.moving=true
+      if(wake)b.rest=false
       const {position:p,rotation:q,velocity:v,spin:s}=b
+      const active=!b.rest
       for(let k=0;k<steps&&!b.rest;k++){
-        v.y-=9.81*h
+        const previous=p.y-b.below
+        v.y-=gravity*h
         p.addScaledVector(v,h)
         q.multiply(this.spin.setFromEuler(this.angle.set(s.x*h,s.y*h,s.z*h))).normalize()
         if(b.floor)q.slerp(b.landing,1-Math.exp(-h*12))
-        if(p.y>b.radius)continue
+        // The entire rotated vertex cloud determines the final bearing point.
         const m=this.matrix.makeRotationFromQuaternion(q).elements, a=b.vertices
         let support=0
         for(let i=0;i<a.length;i+=3)support=Math.max(support,-m[1]*a[i]-m[5]*a[i+1]-m[9]*a[i+2])
-        if(p.y>support)continue
-        b.floor=true
-        p.y=support
-        v.y=Math.abs(v.y)*.19
+        b.below=support
+        b.surface=this.contacts?.hit(p,v,b.radius*.65,support,previous)??0
+        b.floor=p.y<=b.surface+support
+        if(!b.floor)continue
+        p.y=b.surface+support
+        v.y=Math.max(0,-v.y*.19)
         v.x*=.71;v.z*=.71;s.multiplyScalar(.57)
         if(v.lengthSq()<.0006&&q.angleTo(b.landing)<.012)b.rest=true
       }
-      this.batch.setMatrixAt(b.instance,this.matrix.makeRotationFromQuaternion(q).setPosition(p))
+      if(!b.rest)this.moving=true
+      if(active)this.batch.setMatrixAt(b.instance,this.matrix.makeRotationFromQuaternion(q).setPosition(p))
+      if(b.floor){
+        const {x,y,z}=b.footprint
+        this.shade.makeRotationY(y).scale(this.base.set(x*1.52,1,z*1.52)).setPosition(p.x,b.surface+.001,p.z)
+        this.contact.setMatrixAt(shades++,this.shade)
+      }
     }
     this.contact.count=shades
     if(shades)this.contact.instanceMatrix.needsUpdate=true

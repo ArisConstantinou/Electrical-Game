@@ -1,3 +1,5 @@
+import {finishes} from './surface'
+import {wear} from './stock-wear'
 import * as T from 'three'
 import { initialPlan, type Plan } from './plan'
 import { sequence, SiteKit, type Point } from './site-kit'
@@ -134,6 +136,7 @@ function cast(kit: SiteKit, mat: T.MeshStandardMaterial, bay: Bay, centre: Point
 export class Interior {
   private readonly kit = new SiteKit()
   get solids(){return this.kit.solids}
+  get fixedRoot(){return this.kit.root}
   get structure(){return this.kit.root.children.filter(o=>o.userData.pieces)}
   readonly ready: Promise<void>
 
@@ -150,6 +153,7 @@ export class Interior {
       'concrete-albedo-512.webp','concrete-normal-512.webp',.88)
     // Keep broad shutter stains at scale. The smaller aggregate scan is
     // sampled separately for the stipple and fine relief between air holes.
+    finishes.set(concrete,{kind:'concrete',grain:bed.map,relief:bed.normalMap})
     concrete.onBeforeCompile = shader => {
       shader.uniforms.castGrain = { value: bed.map }
       shader.uniforms.castRelief = { value: bed.normalMap }
@@ -172,6 +176,8 @@ export class Interior {
     }
     const steel = kit.material('Hot rolled deformed bars',0xb79a87,.76,.35,'rusty_metal_03-diff-1k.jpg',undefined,1,.36)
     const wire = kit.material('Annealed wire and nails',0x5c4940,.62,1,undefined,undefined,1,.52)
+    wire.map=wire.roughnessMap=wear('alloy')
+    wire.userData.tile=.11
     const timber = kit.material('Saw-cut packing wedges',0xe8c192,.87,1.18,
       'wooden_planks-albedo-512.webp','wooden_planks-normal-512.webp',.52)
 
@@ -189,7 +195,7 @@ export class Interior {
     }
 
     function column(x: number,z: number,seed: number) {
-      kit.solids.push({x,z,w:.35,d:.35,top:2.8})
+      kit.solids.push({x,z,w:.35,d:.35,top:2.8,bearing:true})
       const b = new Bay(x,z,0,seed)
       const stops = [0,.084,.815,1.712,2.52,2.805]
       for (let i=1;i<stops.length;i++) {

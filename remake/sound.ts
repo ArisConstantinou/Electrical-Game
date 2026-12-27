@@ -20,6 +20,10 @@ const tools = new Map<string, Tool>([
 // Short filtered impacts and scrapes. Each layer has its own decay and contact time.
 type Layer = [hz: number, volume: number, duration: number, delay?: number]
 const impacts = new Map<string, Layer[]>([
+  ['brick', [[245,.52,.116],[1320,.21,.062],[3540,.09,.13,.021]]],
+  ['pipes', [[630,.31,.16],[1020,.23,.12,.021],[1790,.15,.11,.053]]],
+  ['coil', [[246,.3,.17],[820,.14,.12,.041]]],
+  ['bag', [[114,.58,.21],[2240,.09,.1,.047],[2980,.064,.08,.092]]],
   ['step', [[155, .46, .11], [1650, .068, .13, .028]]],
   ['land', [[115, .82, .22], [920, .2, .18, .018]]],
   ['box', [[420, .34, .13], [1910, .16, .055, .04]]],
@@ -45,7 +49,6 @@ export class SiteSound {
   private mixer?: Voice
   private motor?: Voice
   private tool = ''
-  private stride = 0
   private scoop = 0
   private last = new Map<string, number>()
 
@@ -76,11 +79,9 @@ export class SiteSound {
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
   }
 
-  update(dt: number, walking: number, grounded: boolean, activeTool: string, mixing=false, listener?:{x:number,z:number,yaw:number}, crew?:CrewOrders, loaded=true): void {
+  update(dt: number, activeTool: string, mixing=false, listener?:{x:number,z:number,yaw:number}, crew?:CrewOrders, loaded=true): void {
     if (!this.on || !this.ctx) return
     if (this.ctx.state !== 'running') { this.stop(); return }
-    this.stride = grounded && walking > .08 ? this.stride + dt * walking : 0
-    if (this.stride >= .32) { this.stride %= .32; this.effect('step') }
     if (activeTool === 'shovel') {
       this.scoop -= dt
       if (this.scoop <= 0) { this.effect('shovel'); this.scoop = .68 }
@@ -107,7 +108,7 @@ export class SiteSound {
     }
   }
 
-  effect(id: string): void {
+  effect(id: string, strength=1): void {
     const layers = impacts.get(id)
     if (!this.on || this.ctx?.state !== 'running' || !layers) return
     const now = this.ctx.currentTime
@@ -116,7 +117,7 @@ export class SiteSound {
     const tape = id === 'tape' && this.clips.get(id)
     if (tape) { this.play(tape, .66, 1, undefined, tape.duration); return }
     for (const [hz, volume, length, delay] of layers) {
-      this.play(this.noise, volume, 1, hz * (.9 + Math.random() * .2), length, delay)
+      this.play(this.noise, volume*strength, 1, hz * (.9 + Math.random() * .2), length, delay)
     }
   }
 
@@ -168,7 +169,7 @@ export class SiteSound {
     for (const voice of this.voices) this.release(voice)
     this.motor = undefined
     this.tool = ''
-    this.stride = this.scoop = 0
+    this.scoop = 0
     this.last.clear()
   }
 }

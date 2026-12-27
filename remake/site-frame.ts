@@ -1,6 +1,10 @@
+import {finishes} from './surface'
 import * as T from 'three'
 import { sequence, SiteKit, type Point } from './site-kit'
 import { ground } from './landscape'
+import {board,fittings,metalStock,postDust} from './site-stock'
+import {SlabShade} from './slab-shade'
+import {wear} from './stock-wear'
 
 const { abs, sin, cos, PI, max, min } = Math
 
@@ -18,6 +22,7 @@ function frameMaterial(kit: SiteKit, name: string, tint: number) {
   // the mesh, so the colour and normal maps cannot add phantom fixings.
   const m = kit.material(name,tint,.86,.93,'concrete_screed-albedo-512.webp','concrete_floor-normal-512.webp',1.18)
   m.color.multiply(new T.Color(0xfff5e8))
+  finishes.set(m,{kind:'frame'})
   m.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
@@ -176,7 +181,7 @@ function finishFloor(kit: SiteKit) {
   g.computeVertexNormals()
   g.setAttribute('color',luminance)
   const floor = new T.MeshStandardMaterial({
-    name:'Power floated screed',
+    name:'Power floated screed',color:0xf7e4cd,
     map:kit.texture('concrete_screed-albedo-512.webp'),
     normalMap:kit.texture('concrete_floor-normal-512.webp',false),
     normalScale:new T.Vector2(.47,.47), roughness:.79,
@@ -184,9 +189,10 @@ function finishFloor(kit: SiteKit) {
     vertexColors:true
   })
   // Original albedo and normal are a matched scan. Restrict its roughness variation to dry concrete.
+  finishes.set(floor,{kind:'floor'})
   floor.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(.58 + .53 * roughnessFactor, .63, .94);')
+      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(.39 + .72 * roughnessFactor, .43, .9);')
   }
   const slab = new T.Mesh(g,floor)
   slab.name='Finished slab · top'
@@ -216,6 +222,8 @@ function finishFloor(kit: SiteKit) {
   veins.setAttribute('position',new T.Float32BufferAttribute(fissures,3))
   const cracks = new T.Mesh(veins,new T.MeshBasicMaterial({color:0x524339,transparent:true,opacity:.67,side:T.DoubleSide,depthWrite:false}))
   cracks.name='Screed · hairlines'
+  // Both faces of these coplanar strokes have the same unlit ink.
+  cracks.material.forceSinglePass=true
   cracks.raycast=()=>{}
   kit.root.add(cracks)
 
@@ -249,7 +257,9 @@ export function buildFrame(kit: SiteKit) {
   const rust=kit.material('Reinforcing steel · patina',0xbba5a2,.71,.64,'rusty_metal_03-diff-1k.jpg',undefined,1,.43)
   const steel=kit.material('Reinforcing steel · exposed',0x63544a,.57,1,undefined,undefined,1,.63)
   const wood=kit.material('Temporary formwork · pine',0xe8c69f,.84,2.4,'wooden_planks-albedo-512.webp','wooden_planks-normal-512.webp',.45)
-  const cap=kit.material('Rebar protection caps',0xd95312,.63)
+  const cap=kit.material('Rebar protection caps',0xd95312,.77,.13)
+  cap.map=cap.roughnessMap=wear('polymer')
+  metalStock([steel])
   finishFloor(kit)
   const alongX = Array.from({length:7},(_,i)=>(i-3)*1.25)
   const alongZ = [-2.4,-1.2,0,1.2,2.4]
@@ -276,7 +286,7 @@ export function buildFrame(kit: SiteKit) {
     })
     for (const z of [-3.8,0,3.8]) {
       const x=sign*4.8
-      kit.solids.push({x,z,w:.4,d:.4,top:3.066})
+      kit.solids.push({x,z,w:.4,d:.4,top:3.066,bearing:true})
       const ties: NonNullable<Form['ties']> = []
       for (const y of [.44,1.12,1.88,2.39]) {
         ties.push({axis:0,centre:[0,y-1.31,0]},{axis:2,centre:[0,y-1.31,0]})
@@ -305,21 +315,21 @@ export function buildFrame(kit: SiteKit) {
   // A stripped-out bay with timber bearers and another still carrying its adjustable props.
   const red=kit.material('Acrow props · oxide primer',0x944236,.55,1,undefined,undefined,1,.32)
   const zinc=kit.material('Acrow props · galvanized steel',0xbcc0bc,.42,1,undefined,undefined,1,.76)
+  metalStock([zinc,red])
+  const ambient=new SlabShade(4)
+  ambient.begin()
   for(const x of [-3.9,3.9]) {
     const z = x<0 ? 2.3 : -3
     kit.block(wood,[x,2.741,z],[1.34,.118,.138],.004)
     for(const dx of [-.5,.5]){
       const px=x+dx
-      kit.solids.push({x:px,z,w:.14,d:.14,top:2.799})
-      kit.contact(px,0,z,.47,.47)
+      kit.solids.push({x:px,z,w:.14,d:.14,top:2.799,bearing:true})
+      ambient.pad(px,z,.145,.15,0,.172,1.31)
       for(const y of [.007,2.675])kit.block(steel,[px,y,z],[.145,.014,.15],.003)
       kit.rod(red,[px,.01,z],[px,1.69,z],.036,12)
       kit.rod(zinc,[px,1.65,z],[px,2.67,z],.028,12)
       kit.rod(steel,[px,1.52,z],[px,1.73,z],.041,12)
-      for(let i=0;i<11;i++) {
-        const y=1.54+i*.016
-        kit.rod(steel,[px,y,z],[px,y+.007,z],.044,12)
-      }
+      fittings(kit,steel,red,plug,px,z)
       kit.rod(red,[px,1.61,z],[px,1.667,z],.056,12)
       kit.rod(red,[px-.176,1.64,z],[px+.176,1.64,z],.011)
       for(let i=0;i<9;i++){
@@ -329,18 +339,40 @@ export function buildFrame(kit: SiteKit) {
       kit.rod(steel,[px,1.79,z-.091],[px,1.79,z+.091],.008)
     }
   }
+  ambient.end()
+  kit.root.add(ambient)
   // Stacked shuttering stock, resting on cribbing outside the working bay.
   for(const side of [-1,1]) {
-    const x = side*2.84,z=-5.4
-    const y=max(...[-1.42,1.42].map(dx=>ground(x+dx,z)))
-    for(const dx of [-1.12,1.12]){
-      kit.block(wood,[x+dx,y+.055,z],[.126,.15,1.04],.005)
+    const x=side*2.84,z=-5.4,sleepers=[x-1.12,x+1.12]
+    let seat=-Infinity
+    for(const px of sleepers)for(const u of [-.09,0,.09]){
+      for(let i=0;i<=26;i++)seat=max(seat,ground(px+u,z-.52+i*.04)+.026)
     }
-    let top=y+.13
-    for(let j=0;j<(side===1?10:6);j++){
+    let base=seat
+    for(const px of sleepers){
+      for(const pz of [z-.36,z+.36]){
+        // Level timber bears on four pads with undersides fitted to the slope.
+        const g=new T.BoxGeometry(.18,1,.18,4,1,4)
+        const {position:p,normal:n,uv}=g.attributes,tile=wood.userData.tile
+        for(let i=0;i<p.count;i++){
+          const ax=px+p.getX(i),az=pz+p.getZ(i)
+          const ay=p.getY(i)>0?seat:ground(ax,az)-.003
+          base=min(base,ay)
+          p.setXYZ(i,ax,ay,az)
+          uv.setXY(i,(n.getX(i)?az:ax)/tile,(n.getY(i)?az:ay)/tile)
+        }
+        g.computeVertexNormals()
+        kit.add(g,wood,.78)
+      }
+      kit.block(wood,[px,seat+.075,z],[.126,.15,1.04],.005)
+    }
+    let top=seat+.15
+    const rows=side===1?10:6
+    for(let j=0;j<rows;j++){
       for(let k=0;k<4;k++) {
         const length=2.57+rand()*.44
-        kit.block(wood,[x+rand()*.07,top+.023,z+k*.216-.32],[length,.046,.207],.0025,[0,(rand()-.5)*.009,0],.78+.22*rand())
+        board(kit,wood,x+rand()*.07,top+.023,z+k*.216-.32,length,
+          (rand()-.5)*.009,.8+.24*rand(),j,j===rows-1)
       }
       top+=.046
       if(j%3===2){
@@ -348,7 +380,9 @@ export function buildFrame(kit: SiteKit) {
         top+=.034
       }
     }
-    kit.solids.push({x,z,w:3,d:.96,top})
+    kit.solids.push({x,z,w:3,d:.96,top,base,bearing:true})
   }
   kit.flush()
+  for(const mesh of kit.root.children)if(mesh instanceof T.Mesh&&
+    (mesh.material===red||mesh.material===zinc))postDust(mesh)
 }

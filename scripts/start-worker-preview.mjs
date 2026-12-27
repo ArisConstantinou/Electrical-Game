@@ -25,7 +25,14 @@ if(occupied){
   if(!info||info.entry!=='remake/main.ts'||path.resolve(info.root)!==path.resolve(root))
    throw new Error('Port 5365 is not serving this remake checkout. No listener was stopped.');
   const html=await (await fetch(url)).text();
-  const served=await fetch(url+'remake.js');
+  // A stylesheet inserted after the menu lets the browser paint the
+  // raw document and full-size SVG icons during a cold load.
+  const head=html.split('</head>')[0];
+  if(!head.includes('rel="stylesheet" href="/Electrical-Game/remake.css"'))
+   throw new Error('The preview needs the menu stylesheet in the document head.');
+  const [served,style]=await Promise.all([fetch(url+'remake.js'),fetch(url+'remake.css')]);
+  if(!style.ok||!style.headers.get('content-type')?.startsWith('text/css')||!(await style.text()).includes('#home .desk'))
+   throw new Error('The preview did not return the menu CSS.');
   const code=await served.text();
   if(!html.includes('/Electrical-Game/remake.js')||!served.ok||!code.includes('Finished house')||!code.includes('Free chiselling'))
    throw new Error('The active preview did not return the remake entry, construction tools and room selector.');

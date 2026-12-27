@@ -27,6 +27,8 @@ function readMark(run:number,marks:Stroke[]){
 
 export function planSpray(work:Work,run:number,live:SprayJob[],finished:SprayJob[],manual=false){
   if(live.some(j=>related(j,run)))return
+  const cabinet=work.db?.find(run)
+  if(cabinet)return !work.db.complete(cabinet)?{job:work.db.job(cabinet),join:[] as SprayJob[]}:undefined
   const job=readMark(run,work.paint.filter(p=>p.run===run))
   if(!job)return
   const candidates=live.slice()
@@ -35,7 +37,7 @@ export function planSpray(work:Work,run:number,live:SprayJob[],finished:SprayJob
     const used=new Set(live.flatMap(j=>[j.id,...(j.ends??[]).map(b=>b?.run)]))
     const marks=new Map<number,Stroke[]>()
     for(const p of work.paint){
-      if(!p.run||p.run===run||used.has(p.run))continue
+      if(!p.run||p.run===run||work.db?.find(p.run)||used.has(p.run))continue
       const group=marks.get(p.run)
       if(group)group.push(p)
       else marks.set(p.run,[p])

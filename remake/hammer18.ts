@@ -127,7 +127,7 @@ export function hammer18(k:PowerKit){
     screws([x,-.039,.609],side,.0035)
     // Set the serial plate between raised ribs, clear of the cooling outlet.
     plate(root,darkRed,[[.524,.011],[.595,.011],[.607,-.002],[.607,-.027],[.538,-.027],[.524,-.013]],.0015,[x,0,0],0,-half)
-    decal(root,'FERRUM','HX 18  /  BRUSHLESS  •  SDS',.071,.022,[.0546*side,-.008,.565],0,side*half,0,'#831b18')
+    decal(root,'FERRUM','HX 18  /  BRUSHLESS  •  SDS',.071,.022,[.0546*side,-.008,.565],0,side*half,0,'#831b18').name='HX 18 side plate'
     // Both sides use the same airflow direction.
     plate(root,slit,[[-.0455,-.015],[.0355,-.015],[.045,.015],[-.035,.015]],.001,[x,-.075,.564],0,-half,0,.00025)
     const vent=ventCover()
@@ -208,8 +208,12 @@ export function hammer18(k:PowerKit){
   rod(cradle,slit,.0066,.0066,.055,[0,.002,.711],0,0,half)
   rod(cradle,red,.005,.005,.059,[0,.002,.711],0,0,half)
   tool.right=grip([0,-.065,.713],-.06,0,0,.022,'auxiliary')
+  // Only these five pivots change when an apprentice copies a stroke.
+  for(const node of [bit,blade,point,trigger,selector])node.userData.hammerActuator=true
   tool.action=(s,pressure)=>{
-    const travel=.0015*pressure*(1-s.pulse)
+    // Keep the edge on the material during percussion. Only the free
+    // shank has play when it is off the wall.
+    const travel=s.contactPose?.strike?0:.0015*pressure*(1-s.pulse)
     bit.position.z=travel
     bit.rotation.z=s.roll
     blade.scale.x=T.MathUtils.clamp((s.bladeWidth??.05)/.05,.15,1.8)

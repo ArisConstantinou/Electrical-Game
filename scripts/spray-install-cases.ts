@@ -11,8 +11,8 @@ import type {World} from '../remake/world'
 
 // Real wall, tools and installation. Simulate arrival and a mixed pail here;
 // movement and mixing have separate tests.
-function site(count:number){
-  const spec={...initialPlan.walls[0],x:.37,z:-.85,width:2.4,height:1.9,yaw:.73}
+export function site(count:number,height=1.9,width=2.4){
+  const spec={...initialPlan.walls[0],x:.37,z:-.85,width,height,yaw:.73}
   const plan={...initialPlan,walls:[spec],outlets:[{...initialPlan.outlets[0],x:.89,y:.76,rise:.4,run:.19}]}
   const body=new Masonry(spec.width,spec.height,spec.depth,821+spec.id*71)
   const scene=new T.Scene(),root=new T.Group(),objects=new T.Group()
@@ -22,6 +22,7 @@ function site(count:number){
   const tools=new Set<string>(),workers=new Set<number>()
   let ready=false
   const crew={
+    hammerStrike:(_:number,pose:CrewPose)=>pose.chisel,
     direct:(id:number,pose:CrewPose|null)=>{
       if(!pose||!ready)return false
       if(pose.phase>0){
@@ -65,12 +66,12 @@ function site(count:number){
   }
   function reload(){
     assert.ok(!work.settling)
-    const save=JSON.parse(JSON.stringify({orders:team.sprayJobs,owners:team.owners,paint:work.paint,
+    const save=JSON.parse(JSON.stringify({db:work.db.save(),orders:team.sprayJobs,finished:team.finishedLines,owners:team.owners,paint:work.paint,
       boxes:work.boxes.save(),pipes:work.pvc.save(),removed:work.removed,jobs:work.jobs,damage:body.serialize()}))
     body.restore(save.damage)
     work.reset(save.jobs,save.paint,save.removed)
-    work.boxes.restore(save.boxes);work.pvc.restore(save.pipes)
-    team.reset(save.owners,save.orders)
+    work.boxes.restore(save.boxes);work.pvc.restore(save.pipes);work.db.restore(save.db)
+    team.reset(save.owners,save.orders,save.finished)
   }
   work.equip('spray')
   for(let i=0;i<6;i++)tick()

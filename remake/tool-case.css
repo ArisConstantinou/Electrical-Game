@@ -1,0 +1,108 @@
+/* The live models are drawn in the existing game canvas. These hit areas
+   and their key legends line up with that same canvas, even in portrait. */
+#toolCase {
+  --ink:#142825;--gold:#ffdb58;--paper:#fffbee;
+  position:absolute;inset:0;z-index:3;isolation:isolate;overflow:hidden;
+  color:var(--paper);font:500 14px/1.2 Bahnschrift,"Segoe UI",sans-serif;
+  touch-action:none
+}
+#toolCase button {
+  display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;
+  border:1px solid #e8f3e838;background:#253d36;color:var(--paper);
+  min-height:39px;padding:8px 13px;border-radius:6px;line-height:1.12
+}
+#toolCase button:focus-visible {outline:2px solid var(--gold);outline-offset:2px}
+#toolCase button:hover {background:#335049;border-color:#fff3ae}
+#toolCase svg {width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#toolCase .tc-object {position:absolute;left:50%;transform:translateX(-50%);cursor:zoom-in}
+#toolCase.tc-open .tc-object {inset:0;transform:none;cursor:grab;width:auto!important;height:auto!important}
+#toolCase.tc-open .tc-object:active {cursor:grabbing}
+#toolCase.tc-open .tc-inspect {max-width:calc(100% - 12px)}
+#toolCase.tc-open .tc-object.panning {cursor:move}
+#toolCase .tc-inspect .tc-touch {display:none}
+@media(any-pointer:coarse){
+  #toolCase .tc-inspect .tc-touch {display:block}
+  #toolCase .tc-inspect .tc-mouse {display:none}
+}
+@media(max-width:540px){
+  #toolCase .tc-inspect {width:max-content}
+  #toolCase .tc-inspect span {white-space:normal;max-width:192px;font-size:12px}
+}
+#toolCase .tc-bottom {
+  position:absolute;bottom:max(7px,env(safe-area-inset-bottom));inset-inline:0;
+  display:flex;flex-direction:column;align-items:center;gap:7px;pointer-events:none
+}
+#toolCase .tc-actions,#toolCase .tc-inspect {
+  display:flex;align-items:center;gap:6px;padding:6px;pointer-events:auto;
+  background:linear-gradient(180deg,#1a322df7,#0d201df7);border:1px solid #e4fff33b;
+  box-shadow:0 6px 24px #08141055,inset 0 1px #fff1;border-radius:11px
+}
+#toolCase .tc-actions {max-width:calc(100% - 14px)}
+#toolCase .tc-name {padding:0 12px 0 8px;display:grid;gap:2px;width:244px;min-width:0}
+#toolCase .tc-name strong {font-weight:700;font-size:18px;line-height:1;color:#ffdf72}
+#toolCase .tc-name small {font-size:12px;color:#d5e0d9}
+#toolCase [data-case=close],#toolCase [data-case=clipboard] {min-width:37px;padding:5px;border-color:transparent;background:transparent}
+#toolCase [data-case=clipboard] {margin-left:2px;border-left:1px solid #ebfff422;border-radius:0 5px 5px 0}
+#toolCase [data-case=equip] {background:var(--gold);color:var(--ink);font-weight:700;min-width:80px}
+#toolCase [data-case=equip]:hover {background:#ffeb99}
+#toolCase .tc-inspect {display:none;position:absolute;top:12px;left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px}
+#toolCase.tc-open .tc-inspect {display:flex}
+#toolCase .tc-inspect span {padding-inline:7px;color:#e3e5d8;font-size:13px}
+#toolCase .tc-inspect button {padding:5px 10px;min-height:32px}
+#toolCase .tc-inspect button:not([data-case=reset]) {font:600 19px/1 Consolas,monospace;width:34px}
+#toolCase .tc-rail {
+  display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;
+  width:min(1520px,100% - 20px);pointer-events:auto
+}
+#toolCase .tc-rail button {
+  position:relative;align-items:flex-end;justify-content:center;gap:4px;
+  height:clamp(77px,11.8vh,116px);padding:0 2px 6px;
+  background:linear-gradient(to top,#0a1e1bf0 0 20px,#13282178 27px,transparent 58%);
+  border:1px solid #ecf8e731;border-bottom:2px solid #adc5b975;
+  box-shadow:0 4px 5px #05190e35;
+  color:#fffbee;text-shadow:0 1px 3px #0e1510;white-space:nowrap;
+  font:600 clamp(11px,.9vw,14px)/16px Bahnschrift,"Segoe UI",sans-serif;
+  animation:tc-arrive .31s cubic-bezier(.16,.76,.35,1) both
+}
+#toolCase .tc-rail kbd {
+  font:700 11px/16px Consolas,monospace;min-width:15px;height:16px;
+  text-shadow:none;color:#f1f8ed;background:#ffffff20;border-radius:3px
+}
+#toolCase .tc-rail button[aria-pressed=true],#toolCase .tc-rail button:hover {
+  border-color:var(--gold);box-shadow:inset 0 -2px #f4bc27,inset 0 -17px 24px #f8cb3922,0 3px 8px #3c2b1280
+}
+#toolCase .tc-rail button[aria-pressed=true] kbd {background:var(--gold);color:var(--ink)}
+#toolCase .tc-rail button[aria-pressed=true] span {color:var(--gold)}
+@keyframes tc-arrive {from{opacity:0}to{opacity:1}}
+@media(max-width:1110px){
+  #toolCase .tc-rail {grid-template-columns:repeat(7,minmax(0,1fr));width:min(858px,100% - 16px)}
+  #toolCase .tc-rail button {height:clamp(64px,9.3vh,92px);font-size:13px}
+}
+@media(max-width:615px){
+  #toolCase .tc-rail button {height:clamp(62px,9vh,81px);font-size:11px;gap:2px}
+  #toolCase .tc-actions {gap:4px}
+  #toolCase .tc-actions button {padding:6px;min-width:35px}
+  #toolCase .tc-actions [data-case=equip] {min-width:58px}
+  #toolCase [data-case=look] span {display:none}
+  #toolCase .tc-name {width:auto;min-width:80px;flex:auto;padding-inline:4px}
+  #toolCase .tc-name strong {font-size:16px}
+  #toolCase .tc-name small {font-size:11px}
+}
+@media(max-width:520px){
+  #toolCase .tc-rail {gap:3px;width:calc(100% - 10px)}
+  #toolCase .tc-rail button span {display:none}
+  #toolCase .tc-rail kbd {min-width:18px}
+  #toolCase .tc-actions {width:calc(100% - 12px)}
+}
+@media(max-height:500px){
+  #toolCase .tc-rail button {height:57px;font-size:11px;padding-bottom:3px}
+  #toolCase .tc-bottom {gap:4px;bottom:4px}
+  #toolCase .tc-actions {padding:3px}
+  #toolCase .tc-actions button {min-height:34px}
+  #toolCase .tc-inspect {top:5px}
+}
+@media(max-height:390px) and (min-width:650px){
+  #toolCase .tc-rail {grid-template-columns:repeat(14,minmax(0,1fr));width:calc(100% - 16px)}
+  #toolCase .tc-rail button span {display:none}
+}
+@media(prefers-reduced-motion:reduce){#toolCase .tc-rail button {animation:none}}

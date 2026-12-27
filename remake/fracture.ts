@@ -570,10 +570,10 @@ export class Surface {
       const tx = mix(left, 1 - right, grain(block, course, seed + 1) > .5 ? 1 - s : s)
       const ty = mix(bottom, 1 - top, grain(block, course, seed + 2) > .5 ? 1 - f : f)
       this.uv.push(((tile & 1) + tx) * .5, ((tile >> 1) + ty) * .25)
-      const rim = edge <= 1 ? .69 + .26 * grainX : edge === 2 ? .93 : 1
+      const rim = edge <= 1 ? .58 + .28 * grainX : edge === 2 ? .86 : 1
       const base = clamp(.68 + py * b.dy * 1.6 + grainY * .13, .57, 1)
       const ao = shade * rim * base * (.94 + .13 * noise(i / 12, j / 8, seed + 44))
-      this.color.push(ao * (1.07 - .16 * ochre), ao * (.69 + .53 * ochre), ao * (.57 + .61 * ochre))
+      this.color.push(ao * (.90 - .13 * ochre), ao * (.71 + .43 * ochre), ao * (.61 + .46 * ochre))
     } else {
       const recess = Math.min(k, b.nz - k)
       const broken = .12 + .89 * Math.exp(-recess * .31)
@@ -581,8 +581,8 @@ export class Surface {
       this.uv.push((face === 2 || face === 3 ? k * b.dz : i * b.dx) * 3.9,
         (face >= 4 ? k * b.dz : j * b.dy) * 3.9)
       if (mortar) {
-        const lime = ao * (1.83 + .81 * noise(i / 16, j / 8, seed + 52))
-        this.color.push(lime, lime * 1.04, lime * 1.12)
+        const lime = ao * (1.14 + .79 * noise(i / 16, j / 8, seed + 52))
+        this.color.push(lime, lime * .87, lime * .72)
       } else {
         const clay = ao * (1.9 + shade)
         this.color.push(clay, clay * (.25 + .16 * ochre), clay * (.104 + .09 * ochre))
@@ -709,6 +709,22 @@ export class Surface {
     if (!detailed) this.ranges.set(id, [skin, this.skin.length, core, this.core.length])
   }
 
+  // Permanent weathering is part of the parent draw until struck.
+  // Keep the original vertex split, triangle order and tile removal ranges.
+  append(id:number, g:BufferGeometry) {
+    const first=this.position.length/3, a=this.skin.length,b=this.core.length
+    for(const [name,out] of [['position',this.position],['color',this.color],['uv',this.uv]] as const){
+      const src=g.attributes[name].array
+      for(let i=0;i<src.length;i++)out.push(src[i])
+    }
+    const indices=g.index!.array
+    for(const group of g.groups){
+      const dst=group.materialIndex===0?this.skin:this.core
+      for(let j=group.start;j<group.start+group.count;j++)dst.push(first+indices[j])
+    }
+    this.ranges.set(id,[a,this.skin.length,b,this.core.length])
+  }
+
   // The spare indices map to degenerate triangles so rays and shadows both
   // see precisely the same opening, including holes through the entire wall.
   cover(geometry: BufferGeometry, id: number) {
@@ -716,6 +732,10 @@ export class Surface {
     if (!range || !index) return
     index.array.fill(0, range[0], range[1])
     index.array.fill(0, range[2] + this.coreStart, range[3] + this.coreStart)
+    // Keep every pending tile when several chisels hit before a draw.
+    // Indices outside these two ranges are immutable for this tile.
+    if(range[1]>range[0])index.addUpdateRange(range[0],range[1]-range[0])
+    if(range[3]>range[2])index.addUpdateRange(this.coreStart+range[2],range[3]-range[2])
     index.needsUpdate = true
     this.ranges.delete(id)
   }

@@ -1,150 +1,46 @@
 import * as T from 'three'
+import {wear} from './stock-wear'
+import {mineral,vessel} from './mix-finish'
+import {sacks,spill,stationFloor} from './mix-stock'
 import { SiteKit, sequence, type Point, type Solid } from './site-kit'
 import type {CrewPose} from './crew-task'
 
 const tau = Math.PI * 2
 const tilt = -.94
 const hub: Point = [-1.66, .872, 2.64]
+const inlet:Point=[-.531,.107,-.24]
 const duration = 4
 type Material = T.MeshStandardMaterial
 
-function revolve(kit: SiteKit, mat: Material, profile: number[][], at: Point = [0,0,0], n = 48) {
-  kit.add(new T.LatheGeometry(profile.map(([y,r]) => new T.Vector2(r,y)), n).translate(...at), mat)
+// Arc-length UVs on turned surfaces keep runs of old slurry vertical.
+// A point on a rolled lip receives the same texel scale as the shoulder.
+function revolve(kit:SiteKit,mat:Material,profile:number[][],at:Point=[0,0,0],n=72,
+  tint?:(y:number,r:number,a:number,k:number)=>number){
+  const g=new T.LatheGeometry(profile.map(([y,r])=>new T.Vector2(r,y)),n)
+  const {uv}=g.attributes,offset=[0]
+  for(let i=1;i<profile.length;i++)offset.push(offset[i-1]+Math.hypot(
+    profile[i][0]-profile[i-1][0],profile[i][1]-profile[i-1][1]))
+  const color=new T.BufferAttribute(new Float32Array(uv.count*3),3)
+  for(let j=0;j<uv.count;j++){
+    const i=j%profile.length,[y,r]=profile[i],u=uv.getX(j)
+    const v=offset[i]/offset[profile.length-1]
+    uv.setXY(j,u,profile[0][0]>profile[profile.length-1][0]?1-v:v)
+    const value=tint?tint(y,r,u*tau,i):1
+    color.setXYZ(j,value,value,value)
+  }
+  g.setAttribute('color',color)
+  kit.add(g.translate(...at),mat)
 }
 
-function hoop(kit: SiteKit, mat: Material, center: Point, radius: number, gauge: number, axis: 'x'|'y'|'z') {
-  const ring = new T.TorusGeometry(radius, gauge, 8, 48)
-  if (axis === 'x') ring.rotateY(Math.PI/2)
-  if (axis === 'y') ring.rotateX(Math.PI/2)
-  kit.add(ring.translate(...center), mat)
-}
-
-// The wrap includes the side and top panels of the paper sack. The long streaks
-// on the two vessels are drips of old mortar running down from the rolled lip.
-function finish(kind: 'paper'|'drum'|'pail'|'grit') {
-  if(typeof document==='undefined')return new T.Texture()
-  const rng = sequence(3247 + kind.charCodeAt(0))
-  const canvas = document.createElement('canvas')
-  canvas.width = kind === 'grit' ? 256 : 768
-  canvas.height = kind === 'grit' ? 256 : 512
-  const w = canvas.width, h = canvas.height, c = canvas.getContext('2d')!
-  c.fillStyle = {paper:'#ceb48a',drum:'#e96516',pail:'#143e50',grit:'#d6c6ad'}[kind]
-  c.fillRect(0,0,w,h)
-  if (kind === 'paper') {
-    c.fillStyle = '#283f4a'
-    for (const x of [68,654]) {
-      c.fillRect(x,0,45,h)
-      c.fillRect(x+48,0,5,h)
-    }
-    c.fillRect(117,351,537,67)
-    c.textAlign = 'center'
-    c.font = '900 64px Arial'
-    c.fillText('CEM II',384,257)
-    c.font = 'bold 26px Arial'
-    c.fillText('PORTLAND   •   25 kg',384,297)
-    c.fillStyle = '#e8d6b5'
-    c.font = 'bold 35px Arial'
-    c.fillText('CEM II   /   25 kg',384,396)
-    for (let i=0;i<92;i++) {
-      const x = rng() < .5 ? 46 : 716, y = rng()*h
-      c.strokeStyle = i%2 ? '#f6e5bb52' : '#684e352a'
-      c.beginPath()
-      c.moveTo(x,y)
-      c.lineTo(x + (384-x)*rng()*.64,y+30*(rng()-.5))
-      c.stroke()
-    }
-  } else if (kind !== 'grit') {
-    for (let i=0;i<210;i++) {
-      const x=rng()*w, y=rng()**2*h, r=.6+4*rng()**3
-      c.fillStyle = rng()<.5 ? '#bcb19eac' : '#605c53bf'
-      c.beginPath()
-      c.ellipse(x,y,r,r*(1+rng()**3*5),.09,0,tau)
-      c.fill()
-      if (i%3) continue
-      c.strokeStyle = '#c9bdad7d'
-      c.beginPath()
-      c.moveTo(x,y)
-      c.lineTo(x-3+rng()*6,y+100*rng()**3)
-      c.stroke()
-    }
-    for (let i=0;i<108;i++) {
-      const x=rng()*w, y=rng()*h
-      c.strokeStyle = i%2 ? '#f4e3bf5c' : '#3f332d73'
-      c.beginPath()
-      c.moveTo(x,y)
-      c.lineTo(x+38*rng(),y+10*(rng()-.5))
-      c.stroke()
-    }
+function hoop(kit:SiteKit,mat:Material,center:Point,radius:number,gauge:number,axis:'x'|'y'|'z'){
+  const ring=new T.TorusGeometry(radius,gauge,10,radius>.17?88:56)
+  if(mat.map){
+    const uv=ring.attributes.uv,tile=mat.userData.tile
+    for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*tau*radius/tile,uv.getY(i)*tau*gauge/tile)
   }
-  const pixels = c.getImageData(0,0,w,h)
-  for (let i=0;i<pixels.data.length;i+=4) {
-    const grain = (rng()+rng()-1)*(kind==='grit'?80:20)
-    for (let j=i;j<i+3;j++) pixels.data[j]+=grain
-  }
-  c.putImageData(pixels,0,0)
-  const map = new T.CanvasTexture(canvas)
-  map.wrapS = map.wrapT = T.RepeatWrapping
-  map.anisotropy = 4
-  map.colorSpace = T.SRGBColorSpace
-  return map
-}
-
-// A pressed paper tube with flattened gussets and crimped ends. Top, sides
-// and underside are continuous so the printing follows the folds.
-function sacks(grit:T.Texture) {
-  const kit = new SiteKit()
-  const kraft = kit.material('Folded cement bags',0xffffff,.93)
-  kraft.map = finish('paper')
-  const seam = kit.material('Sealed paper folds',0xb19369,.98)
-  const rng = sequence(533)
-  const curve = (x:number) => Math.sign(x)*Math.abs(x)**.48
-  for (let bag=0;bag<4;bag++) {
-    const x = (rng()-.5)*.043, y = .060 + .101*bag, z = (rng()-.5)*.016
-    const yaw = (rng()-.5)*.11
-    const g = new T.PlaneGeometry(1,1,44,32)
-    const p = g.attributes.position, uv = g.attributes.uv
-    for (let i=0;i<p.count;i++) {
-      const s = uv.getX(i)*2-1, a = (1-uv.getY(i))*tau-Math.PI
-      const wing = Math.abs(s)**6
-      const crimp = Math.sin(17*s + Math.cos(a)*5 + bag)*.004*wing
-      const height = (.057-.047*wing) * curve(Math.cos(a))
-      p.setXYZ(i,
-        s*(.311-.014*Math.sin(a)**2),
-        height + crimp + .003*Math.sin(13*s+bag),
-        (.163-.026*wing+crimp) * curve(Math.sin(a))*(1-.05*wing*Math.cos(2*a)))
-      uv.setXY(i,(1-s)/2,a/tau+.5)
-    }
-    g.computeVertexNormals()
-    kit.add(g.rotateY(yaw).translate(x,y,z),kraft,.88+.04*bag)
-    for (const side of [-1,1]) {
-      kit.block(seam,[x+side*.306*Math.cos(yaw),y,z-side*.306*Math.sin(yaw)],
-        [.013,.019,.283],.004,[0,yaw,0])
-    }
-  }
-  kit.contact(0,0,0,.7,.426)
-  kit.flush()
-  // A torn opening on the top bag gives the scoop a real contact surface.
-  const core = new T.Mesh(new T.CircleGeometry(1,36).rotateX(-Math.PI/2),
-    new T.MeshStandardMaterial({color:0xb8bec3,roughness:1,map:grit,bumpMap:grit,bumpScale:.001}))
-  core.name='Open cement sack'
-  core.scale.set(.115,1,.083)
-  core.position.set(-.080,.43,-.02)
-  core.receiveShadow=true
-  const lip=new T.RingGeometry(1,1.22,36,2).rotateX(-Math.PI/2)
-  const pos=lip.attributes.position
-  for(let i=0;i<pos.count;i++){
-    const r=Math.floor(i/37)
-    const crease=Math.sin(6*(i%37)*tau/36)*.006+rng()*.009
-    pos.setXYZ(i,pos.getX(i)*.115,r===2?-.022:r===1?.011+crease:-.002,pos.getZ(i)*.083)
-  }
-  lip.computeVertexNormals()
-  const edge=new T.Mesh(lip,new T.MeshStandardMaterial({color:0xd9c298,roughness:.96,side:T.DoubleSide}))
-  edge.position.copy(core.position)
-  edge.castShadow=edge.receiveShadow=true
-  kit.root.add(core,edge)
-  kit.root.name = 'Cement · folded ends'
-  kit.root.position.set(-.711,0,2.877)
-  return kit.root
+  if(axis==='x')ring.rotateY(Math.PI/2)
+  if(axis==='y')ring.rotateX(Math.PI/2)
+  kit.add(ring.translate(...center),mat)
 }
 
 function sand(grit:T.Texture) {
@@ -156,13 +52,15 @@ function sand(grit:T.Texture) {
     const rr=s*(.956+.024*Math.sin(3*a)+.019*Math.cos(7*a)+.015*Math.sin(13*a))
     const x=.407*rr*Math.cos(a)-.039*(1-s), z=.274*rr*Math.sin(a)+.045*(1-s)
     const ripples = Math.sin(47*x+16*z)*.005+Math.cos(30*z+5*x)*.004
-    const y=.003+(1-s**1.25)*(.222+.02*Math.sin(4*a)*s+Math.sin(7*a)*.012*s)
+    const y=.0005+(1-s**1.25)*(.222+.02*Math.sin(4*a)*s+Math.sin(7*a)*.012*s)
       +Math.sin(s*Math.PI)*(ripples+.011*(rng()-.5))
-    const shade=(.74+.26*rng())*(.73+.27*y/.24)
-    p.push(x,y,z)
-    scoop.push(y*Math.exp(-((x+.036)**2/.006 + (z+.079)**2/.012)))
+    const shade=(.88+.19*rng())*(.57+.44*T.MathUtils.smoothstep(y,0,.138))
+    const start=r*(steps+1)
+    p.push(x,k===steps?p[start*3+1]:y,z)
+    scoop.push(k===steps?scoop[start]:y*Math.exp(-((x+.036)**2/.006 + (z+.079)**2/.012)))
     uv.push(x*3.1,z*3.1)
-    colors.push(shade,shade,shade)
+    const c=k===steps?colors[start*3]:shade
+    colors.push(c,c,c)
     if (r&&k) {
       const d=r*(steps+1)+k, b=d-steps-1
       faces.push(b-1,b,d-1,d-1,b,d)
@@ -199,35 +97,64 @@ function sand(grit:T.Texture) {
   return {heap, dig, pickup}
 }
 
-function bucket(grit:T.Texture) {
-  const kit = new SiteKit()
-  const blue = kit.material('Scuffed builders’ pail',0xffffff,.73)
-  blue.map = finish('pail')
-  const edge = kit.material('Moulded ribs',0x1d4b5c,.73)
-  const handle = kit.material('Galvanized wire',0x9b988e,.44,1,undefined,undefined,1,.62)
-  revolve(kit,blue,[[0,0],[0,.126],[.006,.131],[.225,.158],[.263,.16],[.27,.161]])
-  revolve(kit,edge,[[.27,.161],[.269,.153],[.24,.152],[.021,.124],[.019,0]])
-  for(const y of [.231,.246,.268]) hoop(kit,edge,[0,y,0],.16,.005,'y')
-  for(const x of [-.161,.161]) {
-    kit.block(edge,[x,.218,0],[.015,.046,.039],.005)
-    kit.rod(handle,[x*.98,.217,0],[x*1.08,.217,0],.007)
+function bucket(grit:T.Texture,alloy:T.Texture,plastic:T.Texture){
+  const kit=new SiteKit()
+  const blue=kit.material('Scuffed builders’ pail',0xffffff,.75)
+  vessel(blue,'pail')
+  const edge=kit.material('Moulded ribs',0x2a5261,.73,.19)
+  edge.map=edge.bumpMap=plastic;edge.bumpScale=.00025
+  const handle=kit.material('Galvanized wire',0xbab9af,.47,.18,undefined,undefined,1,.62)
+  handle.map=handle.bumpMap=alloy;handle.bumpScale=.00021
+  const dark=kit.material('Pail · rubber grip',0x272a29,.87,.17)
+  dark.map=dark.bumpMap=plastic;dark.bumpScale=.00031
+  revolve(kit,blue,[[0,.121],[0,.126],[.002,.13],[.007,.131],[.015,.131],[.027,.132],
+    [.074,.138],[.174,.151],[.211,.156],[.221,.157],[.229,.158],[.246,.16],[.27,.161]],
+    [0,0,0],72,(y,_r,a)=>.56+.44*T.MathUtils.smoothstep(y,0,.048)+.05*Math.cos(8*a)-.24*T.MathUtils.smoothstep(y,.21,.23))
+  revolve(kit,edge,[[.27,.161],[.271,.155],[.269,.153],[.24,.152],[.221,.15],[.16,.144],
+    [.076,.132],[.022,.124],[.019,.117],[.019,0]],[0,0,0],72,(y)=>.18+.82*(y/.27)**3)
+  for(const y of [.231,.246,.268])hoop(kit,edge,[0,y,0],.16,.005,'y')
+  hoop(kit,dark,[0,.004,0],.127,.0038,'y')
+  for(const x of [-.161,.161]){
+    kit.block(edge,[x,.218,0],[.018,.046,.039],.005)
+    kit.rod(dark,[x*.98,.217,0],[x*1.065,.217,0],.012,24)
+    kit.rod(handle,[x*1.06,.217,0],[x*1.10,.217,0],.007,20)
   }
-  const arc = Array.from({length:21},(_,i) => new T.Vector3(
-    .173*Math.cos(i*Math.PI/20), .217-.178*Math.sin(i*Math.PI/20),-.022*Math.sin(i*Math.PI/20)))
-  // Folded bail rests on the forward wall of the pail.
-  for(const v of arc) {
-    const drop=.217-v.y
-    v.y=.217-.49*drop
-    v.z=-.9*drop
-  }
-  kit.add(new T.TubeGeometry(new T.CatmullRomCurve3(arc),24,.003,6),handle)
-  kit.rod(edge,[-.052,.133,-.158],[.052,.133,-.158],.011,12)
-  kit.contact(0,0,0,.401,.394)
+  // Folded wire bail, with the revolving sleeve touching the near side.
+  const arc=Array.from({length:41},(_,i)=>{
+    const a=i*Math.PI/40
+    return new T.Vector3(.175*Math.cos(a),.217-.086*Math.sin(a),-.16*Math.sin(a))
+  })
+  kit.add(new T.TubeGeometry(new T.CatmullRomCurve3(arc),40,.0031,10),handle)
+  kit.rod(dark,[-.052,.133,-.158],[.052,.133,-.158],.011,24)
+  for(const s of [-1,1])kit.rod(edge,[s*.049,.133,-.158],[s*.053,.133,-.158],.0125,24)
+  for(let i=-5;i<=5;i++)kit.rod(dark,[i*.008-.001,.133,-.158],[i*.008+.001,.133,-.158],.0117,20)
   kit.flush()
-  const g = new T.CircleGeometry(1,44).rotateX(-Math.PI/2)
-  const fill = new T.Mesh(g,new T.MeshStandardMaterial({
-    color:0x9b998e,map:grit,bumpMap:grit,bumpScale:.002,roughness:.48
-  }))
+
+  // A scoop leaves a central hollow and a curled, higher rim. Positions
+  // are relative to the fill radius, so the top fits all eight levels.
+  const rings=21,steps=80,tri:number[]=[],pos:number[]=[],tint:number[]=[],uv:number[]=[]
+  for(let i=0;i<=rings;i++)for(let j=0;j<steps;j++){
+    const r=i/rings,a=j*tau/steps,x=r*Math.cos(a),z=r*Math.sin(a)
+    const furrow=Math.exp(-((x+.1)**2*4.4+(z+.31)**2*11))
+    const streak=x+.15*z+.53*z*z+.017*Math.sin(11*z)
+    const fold=.55*Math.sin(26*streak)+.45*Math.sin(12*z+9*x+.3*Math.cos(21*z))
+    const rim=Math.exp(-((streak-.32)**2*81+z*z*2.7))
+    const h=.034*r**7-.060*furrow+.046*rim+.016*fold+.005*Math.sin(59*x+7*z)*Math.cos(31*z)
+    const c=(.9+.072*fold-.31*furrow+.077*rim)*(1-.55*r**8)
+    pos.push(x,h,z);uv.push(x*.75,z*.75);tint.push(c,c,c)
+    if(i===rings)continue
+    const u=i*steps+j,v=i*steps+(j+1)%steps
+    if(i)tri.push(u,v,u+steps)
+    tri.push(v,v+steps,u+steps)
+  }
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  g.setAttribute('color',new T.Float32BufferAttribute(tint,3))
+  g.setIndex(tri);g.computeVertexNormals()
+  const fill=new T.Mesh(g,new T.MeshStandardMaterial({color:wet,map:grit,bumpMap:grit,
+    bumpScale:.00053,roughness:.62,vertexColors:true}))
+  fill.name='Mortar pail · trowelled surface'
   fill.receiveShadow=true
   kit.root.add(fill)
   kit.root.name='Mortar pail'
@@ -240,19 +167,33 @@ function bucket(grit:T.Texture) {
 const inner = [[-.306,0],[-.29,.129],[-.23,.235],[-.13,.294],[-.074,.304],
   [.01,.304],[.092,.284],[.282,.197],[.322,.191]]
 
-function machine() {
+function machine(alloy:T.Texture,plastic:T.Texture) {
   const frame = new SiteKit(), rotor = new SiteKit()
   const paint = frame.material('Enamelled frame',0xc44a0f,.52)
   const black = frame.material('Tyres and grips',0x242526,.89)
   const steel = frame.material('Weathered steel',0x706f69,.49,1,undefined,undefined,1,.62)
   const iron = frame.material('Cast iron',0x43423c,.65,1,undefined,undefined,1,.45)
   const orange = rotor.material('Drum · worn enamel',0xffffff,.49)
-  orange.map=finish('drum')
-  const liner = rotor.material('Drum · abraded steel',0x746e64,.77)
+  vessel(orange,'drum')
+  const liner = rotor.material('Drum · abraded steel',0xffffff,.77)
+  vessel(liner,'liner')
+  for(const m of [steel,iron,paint,black]){
+    m.userData.tile=m===black?.16:.285
+    m.map=m.bumpMap=m===black||m===paint?plastic:alloy
+    m.bumpScale=m===black?.00049:.00031
+  }
   const outer = [[-.331,0],[-.33,.102],[-.311,.14],[-.25,.236],[-.219,.267],[-.144,.305],
     [-.09,.318],[-.049,.32],[.008,.32],[.081,.302],[.115,.289],[.29,.209],[.313,.205],[.322,.205]]
-  revolve(rotor,orange,outer)
-  revolve(rotor,liner,[[.322,.205],...inner.slice().reverse()])
+  revolve(rotor,orange,outer,[0,0,0],96,(y,r,a)=>
+    (.96+.038*Math.cos(8*a+13*y))*(1-.33*Math.exp(-((y+.054)**2)/.0027))*(r<.2?.82:1))
+  revolve(rotor,liner,[[.322,.205],...inner.slice().reverse()],[0,0,0],96,(y,_r,a)=>{
+    const visible=.11+.86*T.MathUtils.smoothstep(y,-.29,.34)
+    const vane=1-.53*Math.max(0,Math.cos(3*(a-1.31*y)))**26
+    return visible*vane
+  })
+  // Flush wear bands at the formed seams, independent of the drive gear.
+  hoop(rotor,iron,[0,-.085,0],.318,.0028,'y')
+  hoop(rotor,steel,[0,.307,0],.206,.0023,'y')
   hoop(rotor,steel,[0,.318,0],.2,.009,'y')
   hoop(rotor,paint,[0,.111,0],.289,.006,'y')
   revolve(rotor,iron,[[-.081,.316],[-.081,.33],[-.034,.33],[-.034,.316]])
@@ -262,22 +203,42 @@ function machine() {
   }
   for (let i=0;i<3;i++) {
     const start=i*tau/3
-    const blade = new T.PlaneGeometry(1,1,1,inner.length-3)
-    const p = blade.attributes.position
-    for (let k=0;k<p.count;k++) {
-      const [y,r]=inner[1+(k>>1)], inset=k%2
-      const a=start+1.31*y+.16*inset
-      const radius=r+.002-inset*(.053+.018*Math.cos(y*7))
-      p.setXYZ(k,radius*Math.sin(a),y,radius*Math.cos(a))
+    // A folded edge catches the light on both sides of each steel paddle.
+    // The continuously twisted section follows the inside contour as it spins.
+    const corners:number[]=[],tri:number[]=[],uv:number[]=[],tint:number[]=[]
+    for(let k=0;k<=24;k++){
+      const t=1+6*k/24,idx=Math.floor(t),u=t-idx
+      const [y0,r0]=inner[idx],[y1,r1]=inner[idx+1]
+      const y=y0+u*(y1-y0),r=r0+u*(r1-r0)
+      for(let edge=0;edge<4;edge++){
+        const inset=edge===1||edge===2,thickness=edge>=2?.0036:0
+        const a=start+1.31*y+(inset?.16:0)+thickness/r
+        const radius=inset?r-.049-.018*Math.cos(y*7):r+.0006
+        corners.push(radius*Math.sin(a),y,radius*Math.cos(a))
+        uv.push(inset?.38:0,y*4.2)
+        const bright=inset?.86:.33
+        tint.push(bright,bright*.98,bright*.94)
+        const n=k*4+edge,b=k*4+(edge+1)%4
+        if(k<24)tri.push(n,b,n+4,n+4,b,b+4)
+      }
     }
-    blade.computeVertexNormals()
-    rotor.add(blade,steel)
+    tri.push(0,2,1,0,3,2,96,97,98,96,98,99)
+    const paddle=new T.BufferGeometry()
+    paddle.setAttribute('position',new T.Float32BufferAttribute(corners,3))
+    paddle.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    paddle.setAttribute('color',new T.Float32BufferAttribute(tint,3))
+    paddle.setIndex(tri);paddle.computeVertexNormals()
+    rotor.add(paddle,steel)
+    const rim=Array.from({length:25},(_,j)=>new T.Vector3().fromBufferAttribute(paddle.attributes.position,4*j+1))
+    rotor.add(new T.TubeGeometry(new T.CatmullRomCurve3(rim),28,.0035,8),steel)
     for (const [y,r] of [[-.147,.31],[.018,.318],[.197,.253]]) {
       const a=start+1.31*y
       rotor.rod(iron,[(r-.02)*Math.sin(a),y,(r-.02)*Math.cos(a)],
         [(r+.008)*Math.sin(a),y,(r+.008)*Math.cos(a)],.011,6)
     }
   }
+  rotor.rod(iron,[0,-.312,0],[0,-.284,0],.069,24)
+  rotor.rod(steel,[0,-.285,0],[0,-.275,0],.027,6)
   steel.side=T.DoubleSide
   rotor.flush()
   rotor.root.name='Powered drum'
@@ -302,8 +263,6 @@ function machine() {
     frame.rod(paint,[-.39,.389,0],[-.39,.128,s*.244],.026)
     frame.rod(paint,[.381,.39,0],[.381,.035,s*.235],.022)
     frame.block(iron,[.381,.014,s*.235],[.084,.028,.093],.004)
-    frame.contact(-.39,0,z,.214,.164)
-    frame.contact(.381,0,s*.235,.166,.162)
     frame.rod(steel,[s*.398,.37,0],[s*.398,.835,.016],.026)
     frame.rod(paint,[s*.398,.37,0],[s*.398,.821,.016],.032)
     frame.rod(iron,[s*.348,.833,.016],[s*.458,.833,.016],.044,16)
@@ -329,6 +288,19 @@ function machine() {
   frame.rod(black,[-1.11,.009,.786],[-1.134,.028,.855],.019,16)
   frame.rod(paint,[-1.134,.028,.855],[-1.182,.028,.986],.028,20)
   frame.rod(black,[-1.182,.028,.986],[-1.335,.01,1.43],.008,12)
+  // A low temporary water takeoff inside the existing machine footprint.
+  // Its service face is also the endpoint used by the apprentice hose.
+  const [tx,ty,tz]=inlet
+  frame.rod(iron,[tx,0,tz+.088],[tx,.012,tz+.088],.034,24)
+  frame.rod(steel,[tx,.012,tz+.088],[tx,ty,tz+.088],.0135,20)
+  frame.rod(iron,[tx,ty-.028,tz+.088],[tx,ty+.023,tz+.088],.021,12)
+  frame.rod(iron,[tx,ty,tz+.054],[tx,ty,tz+.106],.021,12)
+  frame.rod(steel,[tx,ty,tz+.043],[tx,ty,tz+.059],.022,6)
+  frame.rod(paint,[tx,ty,tz+.012],[tx,ty,tz+.046],.02,24)
+  frame.rod(black,[tx,ty,tz-.004],[tx,ty,tz+.014],.0145,24)
+  for(const d of [.017,.025,.033])hoop(frame,black,[tx,ty,tz+d],.0198,.0015,'z')
+  frame.rod(steel,[tx,.127,tz+.088],[tx,.151,tz+.088],.006,16)
+  frame.block(paint,[tx,.152,tz+.086],[.012,.011,.078],.003)
   // Engine shroud, ventilation slots, rubber switch boot and recessed buttons.
   frame.block(iron,[-.47,.73,.021],[.2,.278,.365],.025)
   frame.block(paint,[-.474,.726,.021],[.187,.296,.351],.022)
@@ -338,6 +310,9 @@ function machine() {
   const off=frame.material('Stop',0xad2618,.42)
   frame.block(on,[-.439,.743,-.19],[.048,.052,.016],.004)
   frame.block(off,[-.506,.743,-.193],[.048,.052,.022],.004)
+  // Raised switch markings share the existing metal batch.
+  frame.block(steel,[-.439,.743,-.1985],[.0036,.023,.0012],.00052)
+  hoop(frame,steel,[-.506,.743,-.2045],.0103,.00165,'z')
   for(let j=0;j<7;j++)frame.block(black,[-.571,.659+.022*j,.018],[.006,.009,.221],.002)
   for (const x of [-.54,-.401]) for(const y of [.659,.817]) {
     frame.rod(steel,[x,y,-.177],[x,y,-.168],.006,6)
@@ -349,8 +324,40 @@ function machine() {
   }
   frame.rod(steel,[.447,.833,.016],[.489,.833,.016],.031,6)
   frame.rod(black,[.469,.751,-.151],[.555,.751,-.151],.016,12)
-  frame.contact(0,0,0,1.08,.87)
+  // Crimped switch bezel, fixing washers and the hand wheel stop.
+  for(const x of [-.439,-.506]){
+    frame.block(iron,[x,.743,-.182],[.059,.063,.01],.004)
+    frame.block(black,[x,.743,-.187],[.054,.057,.006],.003)
+  }
+  for(const s of [-1,1]){
+    frame.rod(steel,[.381,.031,s*.28],[.381,.031,s*.253],.025,20)
+    frame.rod(iron,[.381,.031,s*.287],[.381,.031,s*.279],.017,6)
+    for(let i=0;i<6;i++){
+      const a=i*tau/6,x=-.39+.054*Math.sin(a),y=.128+.054*Math.cos(a)
+      frame.rod(steel,[x,y,s*.343],[x,y,s*.349],.0068,6)
+    }
+  }
+  frame.rod(iron,[.443,.833,.016],[.454,.833,.016],.078,48)
+  for(let i=0;i<14;i++){
+    const a=i*tau/14,y=.833+.061*Math.cos(a),z=.016+.061*Math.sin(a)
+    frame.rod(black,[.454,y,z],[.455,y,z],.0078,12)
+  }
   frame.flush()
+  // Powder settles on upward-facing tubes, hubs and the bottom brace.
+  // Bake it into this chassis only, never onto the moving lamp.
+  for(const part of frame.root.children){
+    if(!(part instanceof T.Mesh)||part.material===on||part.material===off)continue
+    const {position:p,normal,color}=part.geometry.attributes
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i),ny=normal.getY(i)
+      const feet=1-T.MathUtils.smoothstep(y,.012,.22)
+      const stain=.49+.24*Math.cos(41*x+51*y)+.23*Math.sin(187*x+141*z+57*y)
+      const dust=(.12+.31*feet+.21*Math.max(0,ny))*stain
+      const light=(.88+.12*ny-.27*feet)*(1-dust)
+      const c=part.material.color
+      color.setXYZ(i,light+.36*dust/(c.r+.034),light+.31*dust/(c.g+.034),light+.23*dust/(c.b+.034))
+    }
+  }
   frame.root.position.set(hub[0],0,hub[2])
   frame.root.name='Mixer · chassis'
   return {frame:frame.root,drum:rotor.root,on}
@@ -380,9 +387,10 @@ function mixture(grit:T.Texture) {
     for (let i=0;i<p.count;i++) {
       const [z,w]=widths[Math.round((i/9|0)*(widths.length-1)/56)]
       const x=w*(i%9/4-1)
-      p.setXYZ(i,x,y+.002*Math.sin(x*92+z*13)*Math.cos(z*38),z)
+      p.setXYZ(i,x,y+.003*Math.sin(x*92+z*13)*Math.cos(z*38),z)
+      g.attributes.uv.setXY(i,x*5,z*5)
     }
-    p.needsUpdate=true
+    p.needsUpdate=g.attributes.uv.needsUpdate=true
     g.computeVertexNormals()
     g.computeBoundingSphere()
     mat.color.setHex(color)
@@ -409,6 +417,10 @@ export class Station {
   private cemented=false
   private collecting=false
   private mixed=false
+  // Explicit batches may be ordered with a full pail. Preserve the existing
+  // supply and decant the next eight portions when the pail is exhausted.
+  private reserve=0
+  get sparePortions(){return this.reserve}
   // The initial practice pail is available for manual work. Apprentice
   // installations require mortar actually mixed at this station.
   get needsMix(){return !this.mixed||this.servings<=0}
@@ -416,17 +428,23 @@ export class Station {
   private remaining=0
   private previous=-1
   private readonly raycaster=new T.Raycaster()
-  private readonly grit=finish('grit')
-  private readonly mixer=machine()
+  private readonly grit=mineral()
+  private readonly alloy=wear('alloy')
+  private readonly plastic=wear('polymer')
+  private readonly mixer=machine(this.alloy,this.plastic)
   private readonly stock=sand(this.grit)
-  private readonly pail=bucket(this.grit)
+  private readonly pail=bucket(this.grit,this.alloy,this.plastic)
   private readonly cement=sacks(this.grit)
   private readonly charge=mixture(this.grit)
   private readonly root=new T.Group()
+  // SunCasters tracks drum rotation, bucket fill and the sand buffer's
+  // position version. Only resting parts stay in the saved depth map.
+  get trackedCasters(){return this.root}
 
   constructor(scene:T.Scene) {
     this.root.name='Mortar station'
-    this.root.add(this.mixer.frame,this.mixer.drum,this.stock.heap,this.cement,this.pail.group,this.charge.mesh)
+    this.root.add(this.mixer.frame,this.mixer.drum,this.stock.heap,this.cement,this.pail.group,this.charge.mesh,
+      spill(this.grit),stationFloor())
     scene.add(this.root)
     this.reset()
   }
@@ -437,8 +455,8 @@ export class Station {
     this.root.updateMatrixWorld(true)
   }
   save(){
-    const {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings}=this
-    return {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings}
+    const {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings,reserve}=this
+    return {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings,reserve}
   }
   restore(s:ReturnType<Station['save']>){
     this.running=!!s.running;this.loaded=!!s.loaded;this.dry=!!s.dry
@@ -449,6 +467,7 @@ export class Station {
     this.collecting=this.ready&&!!s.collecting
     this.mixed=!!s.mixed
     this.servings=s.servings??this.servings
+    this.reserve=Number.isSafeInteger(s.reserve)&&s.reserve>0?s.reserve:0
     this.stock.dig(this.carrying||this.dry||this.running||this.ready ? .63 : 0)
     this.mixer.on.emissive.setHex(this.running?0x20ac39:0)
     this.charge.fill(-.216,0xaaa79e)
@@ -468,6 +487,7 @@ export class Station {
     this.remaining=0
     this.previous=-1
     this.servings=8
+    this.reserve=0
     this.stock.dig(0)
     this.mixer.drum.rotation.y=0
     this.mixer.on.emissive.setHex(0)
@@ -483,6 +503,7 @@ export class Station {
     if(this.dry)return this.carrying?'tipCement':'cement'
     return this.carrying?'empty':'scoop'
   }
+  get supplyAction(){return this.nextSupply()}
 
   supplyPose():CrewPose {
     const action=this.nextSupply()
@@ -500,16 +521,17 @@ export class Station {
     // The lower sand face needs a shorter stance to keep both wrists on the shaft.
     const reach=action==='scoop' ? .94 : shovel ? 1.16 : action==='collect' ? .692 : .585
     const z=target.z-Math.sqrt(reach**2-(target.x-x)**2)
-    return {action,tool,x,z,yaw:Math.atan2(x-target.x,z-target.z),target,phase:0,gang:1,angle:0}
+    const feed=tool==='hose'?this.mixer.frame.localToWorld(new T.Vector3(...inlet)):undefined
+    return {action,tool,x,z,yaw:Math.atan2(x-target.x,z-target.z),target,inlet:feed,phase:0,gang:1,angle:0}
   }
 
-  supplyAct(action:string):boolean {
+  supplyAct(action:string,requested=false):boolean {
     // Revalidate the action when the hand reaches its target. The player
     // may have supplied an ingredient while the apprentice was walking.
-    if(!this.needsMix||this.running||action!==this.nextSupply())return false
+    if((!requested&&!this.needsMix)||this.running||action!==this.nextSupply())return false
     const p=this.supplyPose(),eye=new T.Vector3(p.x,1.56,p.z)
     const ray=new T.Ray(eye,p.target.clone().sub(eye).normalize())
-    this.transfer(p.tool,ray,true)
+    this.transfer(p.tool,ray,true,requested)
     return this.nextSupply()!==action
   }
 
@@ -517,7 +539,7 @@ export class Station {
     return this.transfer(tool,ray,false)
   }
 
-  private transfer(tool:string,ray:T.Ray,crew:boolean):string|null {
+  private transfer(tool:string,ray:T.Ray,crew:boolean,requested=false):string|null {
     this.raycaster.ray.copy(ray)
     this.raycaster.far=tool==='hose'?4.2:tool==='shovel'?2.15:tool==='trowel'?2.05:1.85
     this.mixer.drum.updateMatrixWorld(true)
@@ -541,7 +563,7 @@ export class Station {
     const machine=!sand&&!sacks&&!pail
     if(this.ready) {
       if(tool!=='trowel'||(!machine&&!pail))return 'Mortar ready · use the trowel at the mixer or pail'
-      if(this.servings>=8&&this.mixed)return 'Pail full · use some mortar first'
+      if(!requested&&this.servings>=8&&this.mixed)return 'Pail full · use some mortar first'
       if(crew&&!this.collecting){
         if(!machine)return 'Collect mortar from the drum first'
         this.collecting=true
@@ -549,6 +571,7 @@ export class Station {
       }
       if(crew&&!pail)return 'Transfer the mortar into the pail'
       this.collecting=false
+      if(requested&&this.mixed)this.reserve+=this.servings
       this.mixed=true
       this.servings=8
       this.ready=false
@@ -593,6 +616,10 @@ export class Station {
   }
 
   update(dt:number) {
+    if(this.servings<=0&&this.reserve){
+      this.servings=Math.min(8,this.reserve)
+      this.reserve-=this.servings
+    }
     if(this.previous!==this.servings) {
       const height=.025+.206*T.MathUtils.clamp(this.servings/8,0,1)
       this.pail.fill.position.y=height
@@ -618,4 +645,4 @@ export class Station {
   }
 }
 
-const wet=new T.Color(0x9b998e)
+const wet=new T.Color(0x837965)

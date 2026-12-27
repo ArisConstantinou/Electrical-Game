@@ -75,51 +75,161 @@ export function checkPlan(p:Plan):string {
   }
   return ''
 }
-export type Solid={x:number,z:number,w:number,d:number,top:number}
+// Solids are centred on their footprint. Width and depth stay in local axes.
+export type Solid={x:number,z:number,w:number,d:number,top:number,platform?:boolean,yaw?:number,bearing?:true|'deck',base?:number,hole?:number,movable?:boolean,held?:boolean}
+export function solidLocal(b:Solid,x:number,z:number){
+  const dx=x-b.x,dz=z-b.z
+  if(!b.yaw)return {x:dx,z:dz}
+  const c=Math.cos(b.yaw),s=Math.sin(b.yaw)
+  return {x:c*dx-s*dz,z:s*dx+c*dz}
+}
+
+// Test the approach ray in each obstacle's own coordinates. The ordinary
+// capsule solver still constrains every substep, including moving workers.
+function crossing(p:Player,plan:Plan,solids:Solid[]){
+  const sx=-Math.sin(p.yaw),sz=-Math.cos(p.yaw)
+  let first=.89,exit=0,top=0,platform=false
+  function test(x:number,z:number,hx:number,hz:number,angle:number,y:number,deck=false){
+    if(y<=p.y+.255)return
+    const dx=Math.sin(angle-p.yaw),dz=-Math.cos(angle-p.yaw)
+    if(Math.abs(dx)<1e-7&&Math.abs(x)>=hx||Math.abs(dz)<1e-7&&Math.abs(z)>=hz)return
+    const u=Math.abs(dx)<1e-7?1e-8:dx,v=Math.abs(dz)<1e-7?1e-8:dz
+    const a=-x/u,b=-z/v,c=hx/Math.abs(u),d=hz/Math.abs(v)
+    const near=Math.max(a-c,b-d),far=Math.min(a+c,b+d)
+    if(near>.15&&near<first&&far>near+.035){
+      first=near;exit=far;top=y;platform=deck
+    }
+  }
+  for(const w of plan.walls){
+    const q=toLocal(w,p.x,p.z)
+    test(q.x,q.z+w.depth*.5,w.width*.5,w.depth*.5,w.yaw,w.height)
+  }
+  for(const b of solids){
+    if(b.held)continue
+    const q=solidLocal(b,p.x,p.z)
+    test(q.x,q.z,b.w*.5,b.d*.5,b.yaw??0,b.top,b.platform)
+  }
+  if(!exit||top-p.y>.94||top>.97)return
+  // A step platform is a destination. A sill is a route through.
+  const mount=platform||exit-first>.68
+  const end=mount?Math.min(first+.40,(first+exit)*.5):exit+.29
+  const start=Math.max(0,first-.23)
+  return {x:p.x,z:p.z,y:p.y,sx,sz,top,start,end,mount,t:0,
+    duration:(mount?.37:.25)+start*.13+(end-start)/4.3}
+}
 export class Player {
   x=0;z=0;y=0;yaw=0;pitch=-.11;vx=0;vz=0;vy=0;crouch=0;grounded=true;stride=0;bob=0
+  private jumpBuffer=0
+  private grace=0
+  private crossing?:ReturnType<typeof crossing>
   reset(plan:Plan){Object.assign(this,new Player());this.x=plan.spawn.x;this.z=plan.spawn.z;this.yaw=plan.spawn.yaw}
+  cancelJump(){this.jumpBuffer=0;this.crossing=undefined}
   get eye(){return this.y+1.62-this.crouch*.62+this.bob}
-  step(dt:number,forward:number,right:number,sprint:boolean,crouch:boolean,jump:boolean,plan:Plan,solids:Solid[],ground:(x:number,z:number)=>number,speedScale=1){
-    this.crouch+=((crouch?1:0)-this.crouch)*(1-Math.exp(-dt*12))
-    const speed=(sprint?4.7:2.58)*(1-.59*this.crouch)*speedScale/Math.max(1,Math.hypot(forward,right))
+  // Each trough of sin(2 * stride) is a foot plant, including short steps.
+  get footfall(){return Math.floor(this.stride/Math.PI+.25)}
+  step(dt:number,forward:number,right:number,sprint:boolean,crouch:boolean,jump:boolean,plan:Plan,solids:Solid[],ground:(x:number,z:number)=>number){
+    this.crouch+=((crouch?1:0)-this.crouch)*(1-Math.exp(-dt*18))
+    const input=Math.hypot(forward,right)
+    const speed=(sprint?5.6:3.15)*(1-.55*this.crouch)/Math.max(1,input)
     const s=Math.sin(this.yaw),c=Math.cos(this.yaw)
-    const accel=1-Math.exp(-dt*(this.grounded?17:3.2))
+    // Settle quickly on a precise work position. In the air, a deliberate
+    // change of direction is stronger than the drag from releasing the keys.
+    const response=this.grounded?(input?38:58):(input?11:4.5)
+    const accel=1-Math.exp(-dt*response)
     this.vx+=((right*c-forward*s)*speed-this.vx)*accel
     this.vz+=((-forward*c-right*s)*speed-this.vz)*accel
-    if(jump&&this.grounded){this.vy=4.2;this.grounded=false}
+    if(!input&&Math.abs(this.vx)+Math.abs(this.vz)<.006)this.vx=this.vz=0
+
+    // A single press can straddle a landing or just miss the edge of a step.
+    // Consuming both timers prevents a second jump from the same takeoff.
+    this.jumpBuffer=jump&&!this.crossing ? .12 : Math.max(0,this.jumpBuffer-dt)
+    this.grace=this.grounded ? .085 : Math.max(0,this.grace-dt)
+    if(this.jumpBuffer>0&&this.grace>0){
+      this.jumpBuffer=this.grace=0
+      if(this.grounded&&forward>.35&&Math.abs(right)<.45&&!crouch)this.crossing=crossing(this,plan,solids)
+      this.vy=this.crossing?0:4.2
+      this.grounded=false
+    }
     const px=this.x,pz=this.z
+    const move=this.crossing
+    if(move){
+      // Lift first, then carry momentum over the lip. No camera steering,
+      // teleport or forced run on landing. A backstep interrupts the assist.
+      if(forward<-.2||Math.abs(right)>.6){this.crossing=undefined}
+      else{
+        const u=Math.min(1,move.t+=dt/move.duration)
+        const a=Math.min(1,u/.56),b=clamp((u-.56)/.44,0,1)
+        const height=a*a*(3-2*a)
+        const drift=move.mount?b*b*(3-2*b):b*b*(2-b)
+        const along=move.start*height+(move.end-move.start)*drift
+        this.y=move.y+(move.top-move.y)*height+(move.mount?0:.03*b*(1-b))
+        this.vx=(move.x+move.sx*along-this.x)/dt
+        this.vz=(move.z+move.sz*along-this.z)/dt
+        this.vy=0
+        if(u===1)this.crossing=undefined
+      }
+    }
     this.x=clamp(this.x+this.vx*dt,-22,22)
     this.z=clamp(this.z+this.vz*dt,-22,22)
-    const radius=.245
+    const radius=.23
+    const cap=Math.abs(this.x)<5&&Math.abs(this.z)<4?2.8-(1.83-this.crouch*.62):Infinity
+    const clearance=Math.min(cap,this.y+(this.grounded ? .255 : 0))
+    const push=(lx:number,lz:number,hw:number,hd:number,angle:number)=>{
+      let dx=lx-clamp(lx,-hw,hw),dz=lz-clamp(lz,-hd,hd)
+      const dist2=dx*dx+dz*dz
+      if(dist2>=radius*radius)return
+      const d=Math.sqrt(dist2)
+      let offset=radius-d
+      if(d>0){dx/=d;dz/=d}
+      else if(hw-Math.abs(lx)<hd-Math.abs(lz)){dx=lx<0?-1:1;offset+=hw-Math.abs(lx)}
+      else{dz=lz<0?-1:1;offset+=hd-Math.abs(lz)}
+      const sn=Math.sin(angle),cs=Math.cos(angle),nx=dx*cs+dz*sn,nz=-dx*sn+dz*cs
+      this.x+=nx*offset;this.z+=nz*offset
+      const into=Math.min(0,this.vx*nx+this.vz*nz)
+      this.vx-=nx*into;this.vz-=nz*into
+    }
     for(let k=0;k<3;k++){
-      const push=(lx:number,lz:number,hw:number,hd:number,angle:number)=>{
-        const dx=lx-clamp(lx,-hw,hw),dz=lz-clamp(lz,-hd,hd),d=Math.hypot(dx,dz)
-        if(d>=radius||!d)return
-        const sn=Math.sin(angle),cs=Math.cos(angle),nx=(dx*cs+dz*sn)/d,nz=(-dx*sn+dz*cs)/d
-        this.x+=nx*(radius-d);this.z+=nz*(radius-d)
-        const into=Math.min(0,this.vx*nx+this.vz*nz)
-        this.vx-=nx*into;this.vz-=nz*into
-      }
+      const beforeX=this.x,beforeZ=this.z
       for(const w of plan.walls){
-        if(this.y>=w.height)continue
+        if(clearance>=w.height)continue
         const q=toLocal(w,this.x,this.z)
         push(q.x,q.z+w.depth/2,w.width/2,w.depth/2,w.yaw)
       }
-      for(const b of solids)if(this.y+.18<b.top)push(this.x-b.x,this.z-b.z,b.w/2,b.d/2,0)
+      for(const b of solids){
+        if(b.held||clearance>=b.top||(b.base??0)>this.eye+.16)continue
+        let x=this.x-b.x,z=this.z-b.z
+        if(b.yaw){
+          const q=solidLocal(b,this.x,this.z)
+          x=q.x;z=q.z
+        }
+        if(Math.abs(x)>=b.w/2+radius||Math.abs(z)>=b.d/2+radius)continue
+        push(x,z,b.w/2,b.d/2,b.yaw??0)
+      }
+      if(beforeX===this.x&&beforeZ===this.z)break
     }
     let floor=ground(this.x,this.z)
-    for(const b of solids)if(this.y+.18>=b.top&&Math.abs(this.x-b.x)<b.w/2&&Math.abs(this.z-b.z)<b.d/2)floor=Math.max(floor,b.top)
-    if(floor-this.y>.275&&this.grounded){this.x=px;this.z=pz;floor=ground(px,pz)}
-    this.vy-=9.81*dt;this.y+=this.vy*dt
-    if(Math.abs(this.x)<5&&Math.abs(this.z)<4){
-      const cap=2.8-(1.83-this.crouch*.62)
-      if(this.y>cap){this.y=cap;this.vy=Math.min(0,this.vy)}
+    // Once the feet clear a low wall or a step, support them on its top.
+    // Step up near the toes and support a landing until the feet clear the edge.
+    const support=(top:number)=>this.y>=top?radius:.085
+    for(const b of solids){
+      if(b.held||clearance<b.top)continue
+      const q=solidLocal(b,this.x,this.z)
+      const dx=Math.max(0,Math.abs(q.x)-b.w/2),dz=Math.max(0,Math.abs(q.z)-b.d/2)
+      if(dx*dx+dz*dz<support(b.top)**2)floor=Math.max(floor,b.top)
     }
-    this.grounded=this.y<=floor+.001 || (this.grounded&&this.y-floor<.11)
+    for(const w of plan.walls){
+      if(clearance<w.height)continue
+      const q=toLocal(w,this.x,this.z)
+      const dx=Math.max(0,Math.abs(q.x)-w.width/2),dz=q.z-clamp(q.z,-w.depth,0)
+      if(dx*dx+dz*dz<support(w.height)**2)floor=Math.max(floor,w.height)
+    }
+    if(floor-this.y>.275&&this.grounded){this.x=px;this.z=pz;floor=ground(px,pz)}
+    if(!this.crossing){this.vy-=9.81*dt;this.y+=this.vy*dt}
+    if(this.y>cap){this.y=cap;this.vy=Math.min(0,this.vy)}
+    this.grounded=!this.crossing&&(this.y<=floor+.001 || (this.grounded&&this.y-floor<.11))
     if(this.grounded){this.y=floor;this.vy=0}
     const travelled=Math.hypot(this.x-px,this.z-pz)
-    if(this.grounded)this.stride+=travelled*4.85
-    this.bob+=((this.grounded?.015*Math.min(1,travelled/dt)*Math.sin(2*this.stride):0)-this.bob)*(1-Math.exp(-dt*22))
+    if(this.grounded)this.stride+=travelled*(sprint?2.12:2.72)
+    this.bob+=((this.grounded ? .008*Math.min(1,travelled/dt)*Math.sin(2*this.stride) : 0)-this.bob)*(1-Math.exp(-dt*22))
   }
 }

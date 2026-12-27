@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { assets, release, sequence, SiteKit } from './site-kit'
+import { wasmAvailable } from './runoff-solver'
 
 const { abs, sin, cos, floor, hypot, max, PI } = Math
 const { smoothstep, lerp } = T.MathUtils
@@ -81,6 +82,51 @@ function field(kit: SiteKit) {
   const mesh = new T.Mesh(g,mat)
   mesh.receiveShadow = true
   mesh.name = 'Cyprus · vineyard foothills'
+  kit.root.add(mesh)
+  timberShade(kit)
+}
+
+// Preserve the exact triangles under the cribbing, including the changing
+// spacing beyond the slab. The diffuse occlusion stays on the gravel as
+// the sun moves, with a much tighter falloff around each bearing pad.
+function timberShade(kit:SiteKit){
+  const w=384,h=192,data=new Uint8Array(w*h*4)
+  const halfWidth=2,halfDepth=1
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const x=abs((i+.5)*2*halfWidth/w-halfWidth),z=abs((j+.5)*2*halfDepth/h-halfDepth)
+    const dx=abs(x-1.12),dz=abs(z-.36)
+    const edge=hypot(max(0,dx-.087),max(0,dz-.087))
+    const pad=.46*Math.exp(-32*edge)+.24*Math.exp(-10*edge)
+    const bearer=.27*Math.exp(-7*hypot(max(dx-.04,0),max(z-.46,0)))
+    const boards=.24*(1-smoothstep(x,.94,2))*(1-smoothstep(z,.2,1))
+    data.set([255,255,255,Math.min(235,Math.round((1-(1-pad)*(1-bearer)*(1-boards))*255))],(j*w+i)*4)
+  }
+  const ao=new T.DataTexture(data,w,h)
+  ao.generateMipmaps=true
+  ao.magFilter=T.LinearFilter
+  ao.minFilter=T.LinearMipmapLinearFilter
+  ao.needsUpdate=true
+  const p:number[]=[],uv:number[]=[],t:number[]=[]
+  for(const x of [-2.84,2.84]){
+    const z=-5.4,start=segment(x-halfWidth),end=segment(x+halfWidth)+1
+    const front=segment(z-halfDepth),back=segment(z+halfDepth)+1
+    const stride=end-start+1
+    for(let j=front;j<=back;j++)for(let i=start;i<=end;i++){
+      const n=p.length/3
+      p.push(coords[i],terrain[j][i]+.0007,coords[j])
+      uv.push(.5+(coords[i]-x)/(2*halfWidth),.5+(coords[j]-z)/(2*halfDepth))
+      if(i<end&&j<back)t.push(n,n+stride,n+1,n+stride,n+stride+1,n+1)
+    }
+  }
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(p,3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  g.setIndex(t)
+  const mesh=new T.Mesh(g,new T.MeshBasicMaterial({map:ao,color:0x130c06,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,transparent:true,toneMapped:false}))
+  mesh.name='Ambient contact · timber on gravel'
+  mesh.raycast=()=>{}
+  mesh.renderOrder=-3
   kit.root.add(mesh)
 }
 
@@ -293,7 +339,7 @@ function cypressScales() {
   return tex
 }
 
-function cypress(kit: SiteKit) {
+function cypress(kit: SiteKit, planting?:number[][]) {
   const rand=sequence(592)
   const bark=kit.material('Cypress · furrowed trunks and limbs',0xa48a70,1,1.8,'bark-willow-512.webp')
   const foliage=new T.MeshStandardMaterial({name:'Cypress · scale leaves',map:cypressScales(),
@@ -320,13 +366,14 @@ function cypress(kit: SiteKit) {
     }
   }
   const shade=new T.Color(0x374b32),sunlit=new T.Color(0x809253)
-  for(let i=0;i<109;i++){
+  for(let i=0;i<(planting?.length??109);i++){
     // Keep the planting sequence and collision footprints independent of detail.
-    const a=tau*rand(),r=16+rand()**1.25*69
-    const x=cos(a)*r,z=sin(a)*r,y=ground(x,z)
-    const h=3+rand()*6.5,w=h*(.058+rand()*.066),lean=(rand()-.5)*h*.07
+    const place=planting?.[i]
+    const a=place?(place[3]+tau)%tau:tau*rand(),r=place?hypot(place[0],place[1]):16+rand()**1.25*69
+    const x=place?.[0]??cos(a)*r,z=place?.[1]??sin(a)*r,y=ground(x,z)
+    const h=place?3*place[2]:3+rand()*6.5,w=h*(place ? .205 : .058+rand()*.066),lean=(rand()-.5)*h*.07
     const light=.81+.39*rand(),detail=sequence(491+i*113),near=r<31
-    if(r<27)kit.solids.push({x,z,w:w*.67,d:w*.67,top:y+h})
+    if(!place&&r<27)kit.solids.push({x,z,w:w*.67,d:w*.67,top:y+h})
     const crown=crowns[floor(a*6/tau)]
     const trunk=(t:number)=>new T.Vector3(x+lean*t,y+h*t,z)
     const foot=trunk(.045),fork=trunk(.28)
@@ -389,6 +436,7 @@ function cypress(kit: SiteKit) {
     g.setIndex(part.tri)
     g.computeVertexNormals()
     const mesh=new T.Mesh(g,part===wood?bark:foliage)
+    if(planting)mesh.castShadow=mesh.receiveShadow=true
     mesh.name=mesh.material.name
     mesh.raycast=()=>{}
     kit.root.add(mesh)
@@ -396,11 +444,14 @@ function cypress(kit: SiteKit) {
 }
 
 async function grove(kit: SiteKit) {
-  const draco = new DRACOLoader().setDecoderPath(assets + 'draco/').setWorkerLimit(1)
-  const loader = new GLTFLoader().setDRACOLoader(draco)
   const places = [[-7.9,-6.8,1.39,.24],[6.9,-8.7,1.54,2.4],[-8.3,5.3,1.74,4.2],
     [10.1,7.8,1.33,-.77],[.18,-15.8,1.7,-2.36],[12.2,-4.8,1.76,.83],[-15,-4.9,1.33,1.53]]
   for (const [x,z,s] of places) kit.solids.push({x,z,w:s*.48,d:s*.5,top:ground(x,z)+3*s})
+  // Only the WASM decoder ships with the compressed courtyard scan. If
+  // compilation is blocked, retain the grove and its exact collision sites.
+  if(!wasmAvailable())return cypress(kit,places)
+  const draco = new DRACOLoader().setDecoderPath(assets + 'draco/').setWorkerLimit(1)
+  const loader = new GLTFLoader().setDRACOLoader(draco)
   try {
     const {scene} = await loader.loadAsync(assets + 'vegetation/courtyard-tree/courtyard-tree-optimized.glb')
     if (kit.disposed) return release(scene)
@@ -493,9 +544,17 @@ async function bushes(kit: SiteKit) {
 }
 
 export function landscape(kit: SiteKit) {
+  const first=kit.root.children.length
   field(kit)
   groundCover(kit)
   village(kit)
   cypress(kit)
-  return Promise.all([grove(kit), bushes(kit)]).then(()=>{})
+  return Promise.all([grove(kit), bushes(kit)]).then(()=>{
+    // Shade distant opaque terrain and foliage after the building so
+    // depth rejection can skip pixels behind the walls and slab.
+    for(const o of kit.root.children.slice(first)){
+      if(o instanceof T.Mesh&&!o.renderOrder&&!Array.isArray(o.material)&&
+        !o.material.transparent&&o.material.depthTest&&o.material.depthWrite)o.renderOrder=1
+    }
+  })
 }

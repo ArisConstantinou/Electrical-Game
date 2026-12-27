@@ -6,7 +6,10 @@ import type {Aim,Wall} from './world'
 import type {Work} from './work'
 import type {CrewPose} from './crew-task'
 
-export type Action={stage:number,hit:Aim,box?:Stamp}
+import {dbBottom,dbPipe,dbPorts} from './db-spec'
+import type {Cabinet} from './distribution'
+
+export type Action={stage:number,hit:Aim,box?:Stamp,db?:Cabinet,required?:number,label?:string}
 type Step=Action|{wait:string}|{blocked:string}|{done:true}
 
 export function sampleHit(wall:Wall,back:boolean,x:number,y:number):Aim{
@@ -21,8 +24,17 @@ function toolHit(wall:Wall,back:boolean,x:number,y:number):Aim{
 
 // Re-evaluate the physical condition after every arm cycle. Progress can
 // change while the player is cutting or an earlier mortar throw is settling.
-export function nextInstallation(w:Work,wall:Wall,j:SprayJob):Step{
+export function nextInstallation(w:Work,wall:Wall,j:SprayJob,queue:readonly SprayJob[]=[]):Step{
   const {points:p,back,ends}=j
+  if(j.db){
+    const db=w.db.find(j.id)
+    if(!db)return {blocked:'Missing DB-01 mark'}
+    const step=w.db.step(db)
+    if(!step)return {done:true}
+    if(typeof step==='string')return db.flying||db.settle?{wait:step}:{blocked:step}
+    const hit=(step.stage===0?sampleHit:toolHit)(wall,back,step.x,step.y)
+    return {...step,db,hit}
+  }
   if(j.pipeId!==undefined){
     const pipe=w.pvc.pipes.find(a=>a.id===j.pipeId)
     if(!pipe){j.pipeId=undefined;return {wait:'Check conduit'}}
@@ -38,9 +50,25 @@ export function nextInstallation(w:Work,wall:Wall,j:SprayJob):Step{
     if(j.cursor*2<p.length)return {wait:'Checking spray line'}
   }
   if(!ends)return {done:true}
-  if(!j.stamp){
+  if(!j.stamp&&!j.floor){
     if(!j.lead){
       j.lead=ends.flatMap((b,i)=>b?crewLead(wall,back,p,b,!!i,b.id?w.pvc.used(b.id):[]):[])
+      // Prepare both inlets at a planned junction before seating its case.
+      // Once the first pipe is secured, a perpendicular chisel approach at
+      // a single box can put the tip inside that pipe's protective radius.
+      if(j.circuit)for(const box of ends){
+        if(!box||box.id)continue
+        const next=queue.find(other=>other!==j&&other.circuit===j.circuit&&other.wall===j.wall&&
+          other.back===back&&other.ends?.some(b=>b?.run===box.run))
+        if(!next)continue
+        const end=next.ends![1]?.run===box.run,line=next.points
+        for(let i=end?line.length-2:0;i>=0&&i<line.length;i+=end?-2:2){
+          const x=line[i],y=line[i+1]
+          if(Math.hypot(x-box.x,y-box.y)>.16)break
+          j.lead.push(x,y)
+        }
+        j.lead.push(...crewLead(wall,back,line,box,end))
+      }
       j.leadCursor=0
     }
     if((j.leadCursor??0)*2<j.lead.length){
@@ -73,7 +101,7 @@ export function nextInstallation(w:Work,wall:Wall,j:SprayJob):Step{
     }
     return {stage:4,hit,box}
   }
-  if(j.stamp)return {done:true}
+  if(j.stamp||j.floor?.kind==='drops')return {done:true}
   if(j.repair){
     const hit=sampleHit(wall,back,j.repair.x,j.repair.y)
     if(depth(wall,j.repair.x,j.repair.y,back)<.0315)return {stage:1,hit}
@@ -92,7 +120,15 @@ export function installPose(job:SprayJob,a:Action,tool:string,action:string,angl
   const stand=wall.root.localToWorld(new Vector3(clamp(p.x,-lateral,lateral),0,p.z+side*reach))
   const pose:CrewPose={x:stand.x,z:stand.z,yaw:wall.spec.yaw+(back?Math.PI:0),
     target:a.hit.world,phase:0,gang:a.box?.gang??1,angle,tool,action}
-  if(a.stage===7){
+  // Keep the worker on the platform for the high box, mortar and pipe
+  // operations too. Other tasks (mixing, leaving the wall) use the floor.
+  if(job.circuit!==undefined||a.db)pose.wallReach=reach
+  if(a.db&&a.stage===2)pose.tool='db'
+  if(a.stage===7&&a.db){
+    const i=a.db.pipes
+    pose.pipe=dbPipe(a.db,i)
+    for(const q of pose.pipe){q.x-=dbPorts[i];q.y+=dbBottom+.19}
+  }else if(a.stage===7){
     const pipe:Vector3[]=[]
     for(let i=0;i<job.points.length;i+=2)pipe.push(new Vector3(side*(job.points[i]-p.x),job.points[i+1]-p.y,.01))
     pose.pipe=pipe
@@ -102,6 +138,7 @@ export function installPose(job:SprayJob,a:Action,tool:string,action:string,angl
 
 export function applyInstallation(w:Work,j:SprayJob,a:Action,tip:()=>Vector3){
   const {hit,box,stage}=a
+  if(a.db)return w.db.apply(a.db,stage,tip)
   if(stage===2&&box){
     const result=w.boxes.seatCrew(hit,box.gang)
     if(result.box){box.id=result.box.id;w.fx('box')}

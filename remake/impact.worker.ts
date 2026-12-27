@@ -1,4 +1,5 @@
 import { Bond, Surface } from './fracture'
+import { indexDepth } from './depth-index'
 import type { Patch, Request, Response } from './impact'
 
 // The phase of a chip depends on the wall's strike counter. Prepare the
@@ -16,14 +17,16 @@ export function forecast(data:Request,send:(result:Response,transfer:Transferabl
       const surface=new Surface(wall)
       surface.patch(tile,true)
       const g=surface.geometry(), s=g.boundingSphere!
-      const a=g.attributes
-      const patch:Patch={tile,state:wall.patchState(tile)!,
+      g.computeBoundingBox()
+      const a=g.attributes,box=g.boundingBox!,bins=indexDepth(g,true)
+      const patch:Patch={tile,state:wall.patchState(tile)!,bins,
+        bounds:[...box.min.toArray(),...box.max.toArray()],
         position:a.position.array as Float32Array,normal:a.normal.array as Float32Array,
         uv:a.uv.array as Float32Array,color:a.color.array as Float32Array,
         index:g.index!.array as Uint16Array|Uint32Array,
         skin:g.groups[0].count,sphere:[...s.center.toArray(),s.radius]}
       patches.push(patch)
-      for(const field of [patch.state,patch.position,patch.normal,patch.uv,patch.color,patch.index]){
+      for(const field of [patch.state,patch.position,patch.normal,patch.uv,patch.color,patch.index,bins.heads,bins.links]){
         transfer.push(field.buffer as ArrayBuffer)
       }
     }

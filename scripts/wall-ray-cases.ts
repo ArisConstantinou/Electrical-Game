@@ -20,6 +20,28 @@ export function wallRayCases(){
     if(actual)++hits
     return actual
   }
+  // Packed WebGPU tool positions can be offset within a wider vertex.
+  for(const indexed of [true,false]){
+    const plane=new T.PlaneGeometry(1,1,16,16)
+    const g=indexed?plane:plane.toNonIndexed(),pos=g.attributes.position
+    const data=new T.InterleavedBuffer(new Float32Array(pos.count*8).fill(17),8)
+    const packed=new T.InterleavedBufferAttribute(data,3,2)
+    for(let i=0;i<pos.count;i++)packed.setXYZ(i,pos.getX(i),pos.getY(i),pos.getZ(i))
+    g.setAttribute('position',packed)
+    const tool=new T.Mesh(g,new T.MeshBasicMaterial())
+    for(const z of [0,.45]){
+      for(let i=0;i<packed.count;i++)packed.setZ(i,z)
+      data.needsUpdate=true
+      g.computeBoundingSphere()
+      for(const x of [-.53,-.42,-.01,.26,.61]){
+        ray.set(new T.Vector3(x,-.073,1),new T.Vector3(.08,0,-1).normalize())
+        compare(tool)
+      }
+    }
+    tool.material.dispose()
+    if(!indexed)g.dispose()
+    plane.dispose()
+  }
   const spec={...initialPlan.walls[0],width:1.55,height:1.2,yaw:.71,x:1.12}
   const body=new Masonry(spec.width,spec.height,spec.depth,892)
   const scene=new T.Scene(),wall=body.group
@@ -86,6 +108,18 @@ export function wallRayCases(){
   ray.near=1.01;compare(mesh)
   ray.near=0;ray.far=.99;compare(mesh)
   ray.far=1;assert.ok(compare(mesh))
+  const loose=plane.toNonIndexed(),fitting=new T.Mesh(loose,material)
+  const first=compare(fitting)!.faceIndex!*3
+  loose.setDrawRange(first,3)
+  assert.ok(compare(fitting))
+  loose.setDrawRange(first+3,3)
+  assert.equal(compare(fitting),undefined)
+  loose.setDrawRange(0,Infinity)
+  loose.translate(4,0,0)
+  assert.equal(compare(fitting),undefined)
+  loose.translate(-4,0,0)
+  assert.ok(compare(fitting))
+  loose.dispose()
   plane.setDrawRange(3,768)
   assert.equal(compare(mesh),undefined)
   plane.setDrawRange(0,Infinity)

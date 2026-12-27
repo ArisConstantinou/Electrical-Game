@@ -1,0 +1,82 @@
+#crewPlan #manageCrew {color:var(--ink);font-size:14px;line-height:1.45;scroll-padding:8px}
+#manageCrew .staffLine,#manageCrew .autoAssign,#manageCrew .jobRows>div {
+  display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 0
+}
+/* Same physical spot on every leaf. The paper renderer draws the image. */
+#scene #crewPlan header [data-mute] {
+  position:absolute;left:30px;top:11px;width:62px;height:48px;padding:0;touch-action:manipulation
+}
+@media (max-width:520px),(max-height:640px) {
+  #scene #crewPlan header [data-mute] {left:20px;top:-2px;width:54px;height:48px}
+}
+/* Narrow landscape has just 26px above the tabs. Reserve a full touch
+   target in the same row, clear of the pencil and the shift stamp. */
+@media(max-height:420px) and (min-width:590px) {
+  #scene #crewPlan header [data-mute] {position:static;order:-2;flex:0 0 48px;height:46px}
+  #scene #crewPlan:not(.cp-drawing) header .cp-tabs {order:-1}
+}
+@media(max-height:420px) and (max-width:589px) {
+  #scene #crewPlan:not(.cp-drawing):has(.cp-tabs) {padding-top:45px}
+}
+/* Keep the index along the full width of every sheet, clear of the stamp. */
+#scene #crewPlan header:has(.cp-tabs) {flex-wrap:wrap;column-gap:7px;row-gap:2px;padding:3px 1px 5px}
+#scene #crewPlan header:has(.cp-tabs) .cp-heading {min-width:0;flex:1}
+#scene #crewPlan header .cp-tabs {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.14fr);
+  flex:0 0 100%;order:10;align-items:center;gap:7px;margin:0
+}
+#scene #crewPlan header .cp-tabs [data-page] {
+  display:grid;place-items:center;min-width:0;width:100%;height:48px;padding:0;border:0;
+  color:#193937;font:700 17px/1 "Segoe Print",Bahnschrift,"Segoe UI",sans-serif
+}
+#crewPlan header:has([data-order=back]) h2 {font-size:24px}
+#crewPlan:not(.cp-paused) .cp-paused-only,#crewPlan.cp-paused .cp-live-only {display:none}
+#scene #crewPlan.cp-paused :is(#pauseShift,[data-toggle-shift]) {background:#ffe5a0;color:#522d0e;border-color:#946a24}
+#scene #crewPlan [data-toggle-shift] {gap:6px;min-height:40px;padding-inline:10px}
+@media(max-width:515px),(max-height:640px) {
+  #scene #crewPlan header .cp-tabs {gap:4px}
+  #scene #crewPlan header .cp-tabs [data-page] {height:44px;font-size:15px}
+  #scene #crewPlan:not(.cp-drawing) header h2 {font-size:clamp(17px,5vw,24px)}
+}
+@media(max-width:435px) {
+  #scene #crewPlan header .cp-tabs [data-page] {font-size:14px}
+  #crewPlan header .cp-heading small {display:none}
+  #scene #crewPlan header:has(.cp-tabs) {column-gap:4px}
+  #scene #crewPlan [data-toggle-shift] {padding-inline:6px}
+}
+@media(max-height:470px) and (min-width:590px) {
+  #scene #crewPlan header:has(.cp-tabs) {flex-wrap:nowrap}
+  #scene #crewPlan header:has(.cp-tabs) .cp-heading {display:none}
+  #scene #crewPlan header .cp-tabs {flex:1;order:0}
+}
+#manageCrew .staffLine>div {display:flex;gap:4px}
+#crewPlan #manageCrew [data-size] {min-width:33px;padding:5px;justify-content:center}
+#crewPlan #manageCrew [aria-pressed=true] {background:var(--ink);color:var(--paper)}
+#manageCrew #roster {white-space:pre-line;font-size:13px;font-weight:600;line-height:1.65;color:var(--ink)}
+#crewPlan.cp-management footer button {flex:1}
+#crewPlan.cp-management #teamBack {white-space:nowrap}
+#crewPlan #manageCrew #stockCount {padding-block:5px 8px;color:var(--sub);font-size:13px}
+#manageCrew .autoAssign {border-top:1px solid var(--edge);margin-top:5px}
+#manageCrew input {width:20px;height:20px;accent-color:var(--ink)}
+#manageCrew h3 {margin:14px 0 2px;padding:8px 0 0;border-top:1px solid var(--edge);font-size:16px}
+#manageCrew .jobRows>div {border-bottom:1px solid var(--edge);font-size:13px}
+#manageCrew select {font:inherit;border:1px solid var(--edge);padding:6px;max-width:40%;background:#fffc;color:var(--ink);border-radius:4px}
+#crewPlan #manageCrew :is(select,button,input):focus {outline:2px solid #995313;outline-offset:1px}
+#crewPlan #manageCrew #crewNotice {display:block;text-align:left;font:600 13px/1.35 "Segoe UI",sans-serif;color:var(--ink)}
+#crewPlan #manageCrew p {margin:8px 0;font-size:13px}
+#crewPlan #manageCrew [id^=recallWorker] {margin-bottom:5px}
+@media(any-pointer:coarse){#crewPlan #manageCrew [data-size]{min-width:37px}}
+/* Keep native controls for pointer hit testing, scrolling and accessibility.
+   The rig renders their printed face on the physical writing surface. */
+#writingPlane {position:absolute;inset:0;pointer-events:none;z-index:3}
+.pointing #writingPlane {transform:none!important}
+#writingPlane #crewPlan {pointer-events:auto}
+#scene.looking-around, #scene.looking-around * {cursor:grabbing}
+#scene.looking-around #writingPlane #crewPlan {pointer-events:none}
+#scene #crewPlan:not(.cp-drawing) {
+  opacity:0;width:min(598px,100% - 52px);height:min(748px,100% - 48px);
+  max-height:calc(100% - 30px)
+}
+@media(max-width:520px),(max-height:640px){
+  #scene #crewPlan:not(.cp-drawing){width:min(562px,100% - 42px);height:min(740px,100% - 54px)}
+}

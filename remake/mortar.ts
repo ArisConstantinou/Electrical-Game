@@ -1,3 +1,4 @@
+import {finishes} from './surface'
 import * as T from 'three'
 import {clamp, type Outlet, widthOf} from './plan'
 
@@ -21,6 +22,7 @@ function field(x:number,y:number,k:number){
 // Sand colour and pores in physical units. Sampling object space avoids
 // elongated UVs on steep edges, the sides of the cut and at the corners.
 export function sandFinish(material:T.MeshStandardMaterial){
+  finishes.set(material,{kind:'sand'})
   material.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec3 aggregateP;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n aggregateP=position*1000.;')
@@ -47,7 +49,7 @@ export function sandFinish(material:T.MeshStandardMaterial){
 // Sample a solid in XYZ. Surface nets place one vertex on the local
 // crossing of each cell. The upper return is part of the same volume as
 // the face. No perimeter vertex is pulled back down a long extrusion.
-function net(d:Float32Array,nx:number,ny:number,nz:number,dx:number,seed:number){
+function net(d:Float32Array,nx:number,ny:number,nz:number,dx:number,seed:number,zMin=-42){
   const plane=nx*ny,axes=[1,nx,plane],ids=new Int32Array(d.length)
   const pos:number[]=[],tint:number[]=[],faces:number[]=[]
   const corner=[0,1,nx,nx+1,plane,plane+1,plane+nx,plane+nx+1]
@@ -71,7 +73,7 @@ function net(d:Float32Array,nx:number,ny:number,nz:number,dx:number,seed:number)
     const a=ids[q]=pos.length/3
     x=(i+x/n-(nx-1)/2)*dx
     y=(j+y/n-(ny-1)/2)*dx
-    z=(k+z/n)*dx-42
+    z=(k+z/n)*dx+zMin
     const noise=field((x+.48*z)/9,(y-.81*z)/9,seed+82)
     const fine=field((y-.7*z)/3.3,(x+.6*z)/3.3,seed+74)
     const ao=clamp(1+z*.014,.46,1)
@@ -147,10 +149,16 @@ export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'
     const lip=clamp((3.5-r)/3.5,0,1)
     const face=1+1.7*field(x/21,y/19,seed+3)+drag+.48*grit-.91*lip
     const crown=64+6*field(x/17,3.8,seed+16)
-    let channel=50
+    // On paired entries retain the small skin in front of both tubes.
+    // A front-to-back rectangular cut leaves three square mortar teeth.
+    let channel=50,paired=50,depthAllowance=0
     for(const entry of entries){
       const outward=entry.sign*(entry.side?x:y)-(entry.side?h:37)
-      if(outward> -4)channel=min(channel,abs((entry.side?y:x)-entry.offset)-11.1-max(0,outward-17)*.11)
+      if(outward<=-4)continue
+      const lateral=abs((entry.side?y:x)-entry.offset)
+      if(!entry.side&&entries.length>1){
+        if(lateral<paired){paired=lateral;depthAllowance=clamp((outward-16)/8,0,3.8)}
+      }else channel=min(channel,lateral-11.1-max(0,outward-17)*.11)
     }
     for(let layer=1;layer<nz-1;layer++){
       const z=layer*dx-42
@@ -166,7 +174,8 @@ export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'
       const side=edge-depth*.16+1.86*lump+rough
       const top=rounded(side,shoulder,7)
       const solid=rounded(rounded(face-z+rough*.52,top,9),z+34+2*lump,6)
-      const throat=rounded(solid,channel+.38*grain,4)
+      const hole=paired<21?min(channel,hypot(paired,z+18.5)-11.3-depthAllowance):channel
+      const throat=rounded(solid,hole+.38*grain,4)
       density[k+layer*n]=rounded(throat,r+.46,2.2)
     }
   }
@@ -176,6 +185,77 @@ export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'
   sandFinish(mat)
   const bed=new T.Mesh(geo,mat)
   bed.name='Hand-packed mortar · surveyed wall void'
+  bed.castShadow=bed.receiveShadow=true
+  return bed
+}
+
+// The skin is sampled from the actual chisel cut. The underside wraps
+// around circular gland bores at their real depth, not six full-depth slots.
+export function panelBed(length:number,seed:number,depthAt:DepthReader,entries:readonly number[]=[],inlet=.076){
+  const half=length*500,dx=2.25,nx=2*Math.ceil((half+63)/dx)+1,ny=61,nz=54
+  const density=new Float32Array(nx*ny*nz).fill(-20)
+  for(let i=1;i<nx-1;i++){
+    const x=(i-(nx-1)/2)*dx
+    const nearest=entries.reduce((p,c)=>min(p,abs(c*1000-x)),Infinity)
+    const end=abs(x)-half,fall=field(x/27,0,seed)
+    for(let j=1;j<ny-1;j++){
+      const y=(j-(ny-1)/2)*dx
+      if(y< -13)continue
+      const d=clamp(depthAt(x*.001,y*.001)*1000,0,116)
+      const wave=field(x/16,y/11,seed+7),grit=field(x/4,y/3,seed+90)
+      const shoulder=entries.length?14+5*fall+4*wave:37+clamp(d/4,0,14)+5*fall+4*wave
+      const lip=shoulder+grit-hypot(max(0,end),max(0,y))
+      if(lip< -6)continue
+      const face=1.5+1.6*wave+.8*grit-.032*y
+      const deep=min(107,d+4)
+      for(let k=max(1,floor((108-deep)/dx));k<nz-1;k++){
+        const z=dx*k-108
+        const n=1.65*field(x/9+z/20,y/7,seed+81)+.62*field(x/4,(y+z)/4,seed+37)
+        const outside=lip+n+(entries.length?-.053:.046)*z
+        const inside=max(y+.21,-z-100)
+        const shell=rounded(rounded(face-z,deep+z,5),outside,6)
+        const bore=nearest<24?hypot(nearest,z+1000*inlet)-16.5:100
+        density[i+nx*(j+k*ny)]=rounded(rounded(shell,inside,2),bore,3)
+      }
+    }
+  }
+  return panelMortar(net(density,nx,ny,nz,dx,seed,-108),'hand packed mortar')
+}
+
+// A single throw bridges the six drops. The back keys into the chase,
+// and each pipe has a circular seat on the underside of the throw.
+export function panelSaddle(width:number,seed:number,depthAt:DepthReader,ports:readonly number[],setback:(y:number)=>number){
+  const dx=2.15,half=width*500,nx=2*Math.ceil((half+34)/dx)+1,ny=45,nz=38
+  const density=new Float32Array(nx*ny*nz).fill(-20)
+  const centers=Array.from({length:ny},(_,j)=>1000*setback((j-(ny-1)/2)*dx*.001))
+  for(let i=1;i<nx-1;i++){
+    const x=(i-(nx-1)/2)*dx,across=abs(x)/half
+    const nearest=ports.reduce((p,c)=>min(p,abs(c*1000-x)),Infinity)
+    const rise=6.5*field(x/62,0,seed)+.019*x
+    const span=22-6*across**2+4*field(x/23,0,seed+5)
+    for(let j=1;j<ny-1;j++){
+      const y=(j-(ny-1)/2)*dx
+      if(abs(y-rise)>span+5)continue
+      const d=clamp(depthAt(x*.001,y*.001)*1000+3,0,64)
+      const grain=field(x/6,y/5,seed+3),lump=field(x/18,y/11,seed+7)
+      const edge=rounded(half+17-abs(x),span-abs(y-rise)+grain+2.6*lump,9)
+      const front=-4-2.7*across*across+2.6*lump+grain
+      for(let k=max(1,floor((68-d)/dx));k<nz-1;k++){
+        const z=k*dx-68,grit=.84*field((x-.6*z)/4,(y+.63*z)/4,seed+37)
+        const shell=rounded(rounded(edge+grit,front-z+grit,7),d+z,5)
+        const seat=nearest<15?hypot(nearest,z+centers[j])-10.1:100
+        density[i+nx*(j+k*ny)]=rounded(shell,seat,1.3)
+      }
+    }
+  }
+  return panelMortar(net(density,nx,ny,nz,dx,seed,-68),'PVC bedding')
+}
+
+function panelMortar(geo:T.BufferGeometry,name:string){
+  const mat=new T.MeshStandardMaterial({color:0x9b9386,vertexColors:true,roughness:.89})
+  sandFinish(mat)
+  const bed=new T.Mesh(geo,mat)
+  bed.name='DB-01 · '+name
   bed.castShadow=bed.receiveShadow=true
   return bed
 }

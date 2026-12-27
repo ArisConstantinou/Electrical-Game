@@ -1,3 +1,5 @@
+import {finishes} from './surface'
+import {grain} from './fracture'
 import * as T from 'three'
 
 const {abs,cos,sin,PI}=Math
@@ -35,6 +37,7 @@ function shirtPanels(geometry:T.BufferGeometry){
 
 function vest(mat:T.MeshStandardMaterial){
   mat.color.setScalar(1)
+  finishes.set(mat,{kind:'vest'})
   mat.onBeforeCompile=shader=>{
     shader.vertexShader='attribute float cutPanel; varying vec4 vCover;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\n vCover=vec4(position,cutPanel);')
@@ -187,12 +190,37 @@ function fitLayers(mesh:T.SkinnedMesh,neck:boolean){
   g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere()
 }
 
+// The tape and screwdrivers live on the skinned work trousers. Bake their
+// abrasion into bind-space colours so they keep the existing body batch,
+// including when a worker gets wet. Leave garment prints and PPE alone.
+function pocketTools(g:T.BufferGeometry,m:T.MeshStandardMaterial){
+  const p=g.attributes.position,n=g.attributes.normal
+  const colors=new T.BufferAttribute(new Float32Array(p.count*3),3)
+  const steel=m.metalness>.5,base=m.color.clone()
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    const random=grain(Math.round(x*490),Math.round(y*490),Math.round(z*490))
+    const grainy=grain(Math.floor(x*76),Math.floor(y*76),Math.floor(z*76))
+    const up=Math.max(0,n.getY(i))
+    const rub=Math.max(0,random*.65+grainy*.35-.70)
+    const light=(steel?.78:.62)+.12*grainy+.11*up
+    const dust=(steel?.014:.027)+up*.072+rub*.43
+    colors.setXYZ(i,base.r*light+.35*dust,base.g*light+.287*dust,base.b*light+.202*dust)
+  }
+  g.setAttribute('color',colors)
+  m.vertexColors=true
+  m.color.setScalar(1)
+  m.roughness=steel?.44:.64
+}
+
 export function fitUniform(model:T.Object3D){
   model.traverse(o=>{
     if(!(o instanceof T.SkinnedMesh))return
     o.castShadow=o.receiveShadow=true
     const m=o.material as T.MeshStandardMaterial
-    if(m.name==='Milwaukee grey cotton'){
+    if(m.name==='Milwaukee hand-tool red'||m.name==='Tool steel'){
+      pocketTools(o.geometry,m)
+    }else if(m.name==='Milwaukee grey cotton'){
       shirtPanels(o.geometry)
       fitLayers(o,false)
       vest(m)

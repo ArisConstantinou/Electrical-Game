@@ -74,6 +74,7 @@ export async function motorCases(){
     setValueAtTime(v:number){this.value=v}
     linearRampToValueAtTime(v:number){this.value=v}
     setTargetAtTime(v:number){this.value=v}
+    exponentialRampToValueAtTime(v:number){this.value=v}
     cancelScheduledValues(){}
   }
   class Link{
@@ -124,8 +125,55 @@ export async function motorCases(){
   assert.equal(new Set([0,1,5,7].map(i=>sources[i].startAt)).size,4)
   motor.update('')
   assert.equal(sources.length,12)
+  assert.ok(sources.slice(-3).every(n=>!n.loop&&n.stopAt<=ctx.currentTime+.08),'Stowed apprentice hammer still playing')
   assert.ok(sources.every(node=>Number.isFinite(node.stopAt)))
   motor.stop()
   assert.ok(sources.every(node=>node.stopAt<11.05))
   console.log('Four distinct motor cues, simultaneous player and three workers, pan, brake and pause passed.')
+
+  // Exercise the same master switch used by the printed speaker and Settings.
+  // The shifts keep running, so an update on the next frame must stay silent.
+  const {SiteSound}=await import('../remake/sound')
+  const oldContext=Object.getOwnPropertyDescriptor(globalThis,'AudioContext')
+  const oldFetch=globalThis.fetch
+  let opens=0
+  try{
+    Object.assign(ctx,{
+      sampleRate:48000,state:'running',
+      createBuffer:(_channels:number,n:number)=>({getChannelData:()=>new Float32Array(n)}),
+      createBiquadFilter:()=>Object.assign(new Link(),{frequency:new Param()})
+    })
+    Object.defineProperty(globalThis,'AudioContext',{configurable:true,value:function(){opens++;return ctx}})
+    globalThis.fetch=async()=>new Response(new Uint8Array(12000))
+    const site=new SiteSound()
+    const crew=workers as unknown as Parameters<SiteSound['update']>[4]
+    const advance=()=>site.update(.016,'drill',true,listener,crew)
+    sources.length=0
+    site.enabled=false
+    site.unlock();advance();site.effect('brick')
+    assert.equal(opens,0,'A game opened muted should not create an audio context')
+    site.enabled=true
+    site.unlock()
+    await new Promise(resolve=>setImmediate(resolve))
+    advance();site.effect('brick')
+    assert.equal(sources.filter(n=>n.loop).length,5,'Player, mixer and three crew tools')
+    assert.equal(sources.length,8,'Three impact layers')
+    site.enabled=false
+    assert.ok(sources.every(node=>node.stopAt<=ctx.currentTime+.041),'Every active or queued sound must stop on mute')
+    for(let i=0;i<60;i++){advance();site.effect('brick')}
+    assert.equal(sources.length,8,'No new sounds may start while muted')
+    ctx.currentTime+=1
+    site.enabled=true
+    site.unlock()
+    for(let i=0;i<60;i++)advance()
+    assert.equal(opens,1,'Resume the same context')
+    assert.equal(sources.length,13,'Resume only loops still needed, once each')
+    site.enabled=false
+    assert.ok(sources.every(node=>node.stopAt<=ctx.currentTime+.041))
+    console.log('Clipboard mute silenced the player, three apprentices, mixer and impacts without replay.')
+  }finally{
+    globalThis.fetch=oldFetch
+    if(oldContext)Object.defineProperty(globalThis,'AudioContext',oldContext)
+    else Reflect.deleteProperty(globalThis,'AudioContext')
+  }
 }

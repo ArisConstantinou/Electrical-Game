@@ -1,8 +1,10 @@
+import type {GameRenderer} from './graphics'
 import * as T from 'three'
-import { buildTool, type WorkingTool } from './tools'
+import { buildTool, previewLevel, type WorkingTool } from './tools'
 import type { SiteSound } from './sound'
 import { tools } from './work'
 import { release } from './site-kit'
+import {Inspection} from './inspection'
 
 const variants: Record<string, [string, string]> = {
   hammer: ['Point chisel', 'Flat chisel'], box: ['Show 2G', 'Show 1G'],
@@ -24,6 +26,7 @@ const style = `
 #viewer [data-back]:hover{background:#315c4d}
 #viewer .stage{position:relative;cursor:grab;pointer-events:auto;touch-action:none;outline:0}
 #viewer .stage:active{cursor:grabbing}
+#viewer .stage.panning{cursor:move}
 #viewer .stage span{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-size:13px;pointer-events:none}
 #viewer .controls{display:flex;align-items:center;gap:6px}
 #viewer button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -49,7 +52,7 @@ const style = `
 
 /** Reuse the site's drawing buffer and lighting environment. Every preview
  * owns its own tool, so changing a pose cannot touch the worker's grip. */
-export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.Texture | null, close: () => void, sound: SiteSound): () => void {
+export function openViewer(host: HTMLElement, renderer: GameRenderer, env: T.Texture | null, close: () => void, sound: SiteSound): () => void {
   const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`
   host.innerHTML = `<style>${style}</style>
     <header>
@@ -61,8 +64,8 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
         <button data-in aria-label="Zoom in">${icon('M5 12h14M12 5v14')}</button>
       </div>
     </header>
-    <div class="stage" tabindex="0" aria-label="Rotate the model with the arrow keys">
-      <span>Drag to rotate · Scroll or pinch to zoom</span>
+    <div class="stage" tabindex="0" aria-label="Arrow keys rotate, Shift and arrows pan, plus and minus zoom">
+      <span>Drag to rotate · Right drag to pan · Wheel to zoom<br>Two fingers to pan or pinch</span>
     </div>
     <footer>
       <output aria-live="polite"></output>
@@ -91,9 +94,9 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   rim.position.set(3, 2, -2)
   scene.add(turn, key, rim, new T.HemisphereLight(0xfff8ec, 0x879a91, 1.48))
   const abort = new AbortController(), options = { signal: abort.signal }
-  const delta = new T.Quaternion(), angles = new T.Euler()
+  const view=new Inspection(),initial=new T.Quaternion(),extent=new T.Vector3()
   let tool: WorkingTool | undefined
-  let alternate = false, zoom = 1, diameter = 1, frame = 0, disposed = false
+  let alternate = false, frame = 0, disposed = false
 
   let travel=0, detached=false, previous=0
   const packButton=button('pack'),runButton=button('run')
@@ -114,7 +117,7 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
         const id=select.value
         tool.action({tool:id,moving:0,crouch:0,use:active,pulse:.5+.5*Math.sin(tick*.128),distance:Infinity,
           time:tick*.001,charge:0,grounded:true,tilt:0,roll:0,pointed:alternate},+active)
-        sound.update(0,0,true,active?id:'')
+        sound.update(0,active?id:'')
         if(!active&&runButton.textContent!=='Run tool')runButton.textContent='Run tool'
         if(tick<brakingUntil)invalidate()
         else brakingUntil=0
@@ -130,8 +133,15 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
     }
     const canvas = renderer.domElement.getBoundingClientRect(), area = stage.getBoundingClientRect()
     if (disposed || !area.width || !area.height) return
-    const x = area.left - canvas.left + area.width / 2, y = area.top - canvas.top + area.height / 2
-    const unit = diameter / (Math.min(area.width, area.height) * .83 * zoom)
+    view.resize(area.width,area.height)
+    turn.quaternion.copy(view.rotation).multiply(initial)
+    if(tool&&select.value==='level')previewLevel(tool.root,turn.quaternion)
+    view.constrain(extent,turn.quaternion)
+    const x = area.left - canvas.left + area.width / 2 + view.offset.x
+    const y = area.top - canvas.top + area.height / 2 + view.offset.y
+    const unit = extent.length()/view.diameter
+    button('out').disabled = view.zoom <= .4
+    button('in').disabled = view.zoom >= 7.5
     camera.left = -x * unit
     camera.right = (canvas.width - x) * unit
     camera.top = y * unit
@@ -142,24 +152,15 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   function invalidate() {
     if (!frame && !disposed) frame = requestAnimationFrame(draw)
   }
-  function magnify(ratio: number) {
-    zoom = T.MathUtils.clamp(zoom * ratio, .5, 5)
-    button('out').disabled = zoom <= .5
-    button('in').disabled = zoom >= 5
-    invalidate()
-  }
-  function rotate(x: number, y: number) {
-    turn.quaternion.premultiply(delta.setFromEuler(angles.set(y, x, 0, 'YXZ'))).normalize()
-    invalidate()
-  }
   function reset() {
     const id = select.value
     const flat = id === 'shovel' || id === 'trowel' || id === 'grinder'
     const side = flat || ['hammer', 'drill', 'driver', 'hose'].includes(id)
     turn.rotation.set(flat ? 1.08 : .24, side ? 1.26 : -.38, side ? .31 : .09, 'ZXY')
+    if(id==='level')turn.rotation.set(.22,0,0,'ZXY')
     if(id==='grinder')turn.rotation.set(.66,.91,1.62,'YXZ')
-    zoom = 1
-    magnify(1)
+    initial.copy(turn.quaternion)
+    view.reset()
   }
   function pose() {
     const id = select.value, { root, action } = tool!
@@ -182,7 +183,7 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
       bounds.union(part.copy(node.geometry.boundingBox!).applyMatrix4(node.matrixWorld))
     })
     bounds.getCenter(root.position).negate()
-    diameter = bounds.getSize(new T.Vector3()).length()
+    bounds.getSize(extent)
     turn.add(root)
     invalidate()
   }
@@ -202,34 +203,10 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
     reset()
   }
 
-  const pointers = new Map<number, T.Vector2>()
-  stage.onpointerdown = e => {
-    if (e.button || pointers.size >= 2) return
-    stage.setPointerCapture(e.pointerId)
-    pointers.set(e.pointerId, new T.Vector2(e.clientX, e.clientY))
-  }
-  stage.onpointermove = e => {
-    const p = pointers.get(e.pointerId)
-    if (!p) return
-    if (pointers.size === 1) {
-      rotate((e.clientX - p.x) * .009, (e.clientY - p.y) * .009)
-      p.set(e.clientX, e.clientY)
-    } else {
-      const [a, b] = pointers.values()
-      const before = a.distanceTo(b)
-      p.set(e.clientX, e.clientY)
-      if (before > 2) magnify(a.distanceTo(b) / before)
-    }
-  }
-  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = e => { pointers.delete(e.pointerId) }
-  stage.onwheel = e => {
-    e.preventDefault()
-    magnify(Math.exp(-.0014 * e.deltaY * (e.deltaMode ? 22 : 1)))
-  }
-  stage.onkeydown = e => {
-    const x = +(e.key === 'ArrowRight') - +(e.key === 'ArrowLeft')
-    const y = +(e.key === 'ArrowDown') - +(e.key === 'ArrowUp')
-    if (x || y) { e.preventDefault(); rotate(x * .2, y * .2) }
+  view.bind(stage,invalidate,()=>stage.focus({preventScroll:true}))
+  window.addEventListener('blur',()=>view.cancel(),options)
+  stage.onkeydown=e=>{
+    if(!e.altKey&&!e.ctrlKey&&!e.metaKey)view.key(e)
   }
   const resize = new ResizeObserver(invalidate)
   resize.observe(stage)
@@ -238,6 +215,7 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
     if (disposed) return
     disposed = true
     stopTest()
+    view.cancel()
     abort.abort()
     resize.disconnect()
     cancelAnimationFrame(frame)
@@ -256,8 +234,8 @@ export function openViewer(host: HTMLElement, renderer: T.WebGLRenderer, env: T.
   button('back').onclick = back
   button('prev').onclick = () => choose(select.selectedIndex - 1)
   button('next').onclick = () => choose(select.selectedIndex + 1)
-  button('out').onclick = () => magnify(1 / 1.25)
-  button('in').onclick = () => magnify(1.25)
+  button('out').onclick = () => view.magnify(1 / 1.25)
+  button('in').onclick = () => view.magnify(1.25)
   button('reset').onclick = reset
   select.onchange = () => choose(select.selectedIndex)
   runButton.onclick=()=>{

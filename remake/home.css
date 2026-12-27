@@ -18,7 +18,7 @@
 #home .cards {display:grid;grid-template-columns:1.5fr 1fr;gap:var(--gap)}
 #home .cards>section {min-width:0;padding:var(--pad);background:#e8e1ccf2;border:1px solid #71857a;border-radius:10px;box-shadow:0 7px 0 #384e43,0 16px 32px #0006}
 #home .cards .worksite {background:linear-gradient(155deg,#f0ebd9fa,#ded4baf7);display:flex;flex-direction:column}
-#home h2,#home h3,#home .crew-choice {display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:.13em;text-transform:uppercase;gap:6px;color:#2f544b;margin:0 0 12px}
+#home h2,#home h3 {display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:.13em;text-transform:uppercase;gap:6px;color:#2f544b;margin:0 0 12px}
 #home h2 span,#home h3 span,#home h3 output {font-size:12px;letter-spacing:.055em;text-align:right;color:#50655b;max-width:65%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #home h3 {font-size:12px;letter-spacing:.085em;margin-bottom:8px}
 #home button {font:inherit;text-transform:uppercase;letter-spacing:.04em;color:var(--ink);background:#f8f6edeb;border:1px solid #8a9b91;border-radius:6px;display:flex;align-items:center;gap:10px;text-align:left;justify-content:flex-start}
@@ -34,12 +34,6 @@
 #home .summary strong {display:block;color:var(--ink);margin-bottom:3px}
 #home ol {margin:0;padding:12px 0 0;list-style:none;display:flex;align-items:center;justify-content:space-between;flex:1}
 #home li {display:flex;align-items:center;flex-direction:column;text-align:center;gap:3px;color:#2f544b;font-size:12px;text-transform:uppercase;max-width:20%}
-#home .crew-choice {justify-content:flex-start;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;letter-spacing:.055em;gap:9px}
-#crewSelect {display:flex;gap:5px}
-#home #crewSelect button {position:relative;justify-content:center;padding:0;width:40px;min-height:40px;font-size:12px;gap:0}
-#home #crewSelect button:first-child {font-size:16px}
-#home #crewSelect button[aria-pressed=true] {background:var(--gold);border-color:#d7ad2a}
-#home #crewSelect svg {fill:currentColor;width:18px}
 #home .plans {display:flex;flex-direction:column}
 #home .options {display:grid;grid-template-columns:1fr 1.1fr;gap:9px}
 #home .options button {padding:8px 10px;line-height:1.12;min-height:51px;font-size:14px}
@@ -65,7 +59,6 @@
   #home header p {margin:9px 0 15px}
   #home #begin {min-height:62px;font-size:32px}
   #home .orderSlip {margin-top:14px;padding:10px}
-  #home .crew-choice {margin-top:10px;padding-top:8px}
   #home h2 {margin-bottom:9px}
   #home .options button {min-height:46px}
   #home .plans h3 {padding-top:10px;margin-top:11px}
@@ -75,8 +68,6 @@
 @media(max-width:865px){
   #home .cards {grid-template-columns:1.3fr 1fr}
   #home .options button {padding:7px;gap:6px;font-size:13px}
-  #home .crew-choice {gap:6px;flex-wrap:wrap}
-  #home #crewTotal {display:none}
 }
 @media(max-width:720px){
   #home {--pad:12px;padding-inline:12px;--gap:14px}
@@ -91,8 +82,6 @@
   #home .orderSlip {padding:8px}
   #home li {font-size:12px}
   #home ol {padding-top:10px}
-  #home #crewSelect button {width:43px;min-height:44px}
-  #home .crew-choice {justify-content:space-between}
   #home .utilities button {font-size:14px;padding-inline:10px}
   #home footer {gap:0 4px}
   #home footer button {font-size:12px}
@@ -100,8 +89,6 @@
 }
 @media(max-width:366px){
   #home .options button {font-size:12px;letter-spacing:0}
-  #home #crewSelect button {width:37px}
-  #home .crew-choice strong {letter-spacing:0}
   #home h3 span {display:none}
   #home #begin {font-size:23px}
 }
@@ -113,7 +100,6 @@
   #home .orderSlip {margin-top:11px;padding:6px}
   #home #begin {min-height:47px;font-size:25px}
   #home ol {padding-top:7px}
-  #home .crew-choice {margin-top:7px;padding-top:6px}
   #home .utilities {display:flex;align-items:center;gap:15px}
   #home .utilities h2 {margin:0}
   #home .utilities .options {flex:1}

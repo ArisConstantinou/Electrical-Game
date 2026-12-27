@@ -1,60 +1,43 @@
+import {gravity,substeps,type ContactFrame} from './physics'
+import {finishes} from './surface'
 import * as T from 'three'
+import {PatchDraw} from './patch-draw'
 import { prepareImpact, takeImpact, verifiedMesh, type Patch } from './impact'
+import { indexDepth, probeScale, type DepthIndex } from './depth-index'
 import { Bond, Surface, grain, type Edits, type Loss } from './fracture'
-import { fragments, Plates } from './rubble'
+import { dustCloud, fragments, Plates } from './rubble'
 
 // Nominal 30 × 10 × 20 cm horizontally perforated clay units.
 // https://www.asyatoprak.com/en/urun/cyprus-brick-20/
 // Cell strengths, blade energy and the fracture model are gameplay parameters.
 type WallMesh = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]>
 type WallSection = { surface: Surface, mesh: WallMesh, probe: ReturnType<typeof depthProbe> }
+// Group intact tiles for rendering. Individual tile IDs, the contact grid
+// and the small independently rebuilt patches stay at the original scale.
+const sectionColumns=16,sectionRows=9
 type Sample = { texture: T.Texture, ready: Promise<void>, users: number }
 const samples = new Map<string, Sample>()
 
 // A fractured edge can overhang the shell by a fraction of a cell. Index
 // the actual projected triangles for footprint tests, so a guide cannot
 // point at a vanished sliver after the last blow.
-function depthProbe(g: T.BufferGeometry, thickness: number) {
-  const p = g.getAttribute('position').array, ix = g.getIndex()!.array
-  const scale = 1 / .009
-  g.computeBoundingBox()
+function depthProbe(g: T.BufferGeometry, thickness: number, bins?:DepthIndex) {
+  const p = g.getAttribute('position').array, index = g.getIndex()!
+  const scale = probeScale
+  if(!g.boundingBox)g.computeBoundingBox()
   const {min, max} = g.boundingBox!
   const left = Math.floor(min.x * scale), bottom = Math.floor(min.y * scale)
   const width = Math.floor(max.x * scale) - left + 1
-  // Each bin has separate linked lists for the front and back faces. Offset 0
-  // ends the chain. Allocate only for sections the tool actually touches.
-  let heads: Int32Array, links: Int32Array
-  function build() {
-    heads = new Int32Array(2 * width * (Math.floor(max.y * scale) - bottom + 1))
-    links = new Int32Array(Math.max(32, ix.length * 2))
-    let used = 1
-    for (let t = 0; t < ix.length; t += 3) {
-      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3
-      if (a === b) continue
-      const ax = p[a], ay = p[a+1], bx = p[b], by = p[b+1], cx = p[c], cy = p[c+1]
-      const cross = (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
-      if (!cross) continue
-      const x0 = Math.floor(Math.min(ax,bx,cx)*scale) - left
-      const x1 = Math.floor(Math.max(ax,bx,cx)*scale) - left
-      const y0 = Math.floor(Math.min(ay,by,cy)*scale) - bottom
-      const y1 = Math.floor(Math.max(ay,by,cy)*scale) - bottom
-      for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
-        const bin = (j*width+i)*2 + +(cross < 0)
-        if (used+1 >= links.length) {
-          const grown = new Int32Array(links.length*2)
-          grown.set(links)
-          links = grown
-        }
-        links[used] = t
-        links[used+1] = heads[bin]
-        heads[bin] = used
-        used += 2
-      }
-    }
-  }
+  // Verified worker patches already contain both lists. Untouched sections
+  // and main-thread repairs still build their index on first contact.
   return (x: number, y: number, back = false) => {
     if (x < min.x || x > max.x || y < min.y || y > max.y) return Infinity
-    if (!heads) build()
+    bins??=indexDepth(g)
+    // WebGPU widens Uint16 indices on first upload. Surface.cover writes
+    // into the replacement buffer, so sampling the old array would leave
+    // an invisible intact face in front of every subsequent chisel strike.
+    const ix=index.array
+    const {heads,links}=bins
     let d = Infinity
     const bin = ((Math.floor(y*scale)-bottom)*width + Math.floor(x*scale)-left)*2 + +back
     for (let k = heads[bin]; k; k = links[k+1]) {
@@ -79,39 +62,58 @@ function depthProbe(g: T.BufferGeometry, thickness: number) {
 // Keep the millimetre-scale rib relief stable as the player walks up to a
 // brick. The atlas supplies the pressed grooves, while the independent site
 // aggregate scan introduces fine grit, lime bloom and dragged mortar.
-function earthenware(material: T.MeshStandardMaterial, aggregate: T.Texture, seed: number) {
+function earthenware(material: T.MeshStandardMaterial, aggregate: T.Texture, relief:T.Texture, seed: number) {
+  finishes.set(material,{kind:'clay',aggregate,relief,offset:new T.Vector2(grain(seed,1,33),grain(seed,2,33))})
   material.onBeforeCompile = shader => {
+    shader.uniforms.firedRelief = { value:relief }
     shader.uniforms.clayGrit = { value: aggregate }
     shader.uniforms.gritOffset = { value: new T.Vector2(grain(seed, 1, 33), grain(seed, 2, 33)) }
     shader.vertexShader = 'varying vec2 brickPoint;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\nbrickPoint = position.xy;')
     shader.fragmentShader = `
       varying vec2 brickPoint;
-      uniform sampler2D clayGrit;
+      uniform sampler2D clayGrit, firedRelief;
       uniform vec2 gritOffset;
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
       #include <map_fragment>
       vec2 at = brickPoint + gritOffset;
-      float grit = texture2D(clayGrit, at * 4.7).g;
+      float grit = texture2D(clayGrit, mat2(3.43,-2.62,2.62,3.43)*at).g;
       float patchiness = texture2D(clayGrit, at * vec2(.68, .94)).g;
       float dragged = texture2D(clayGrit, at * vec2(1.65, 3.9)).g;
       float bloom = smoothstep(.20, .33, .58 * dragged + .42 * patchiness + .27 * (grit - .14));
       float dust = .26 * (1. - smoothstep(.0, .23, brickPoint.y + .28 * (patchiness - .14)));
-      diffuseColor.rgb *= clamp(1. + .73 * (grit - .14) + .86 * (patchiness - .14), .66, 1.31);
+      // Mineral inclusions interrupt the smooth, machined ribs. Keep the
+      // clay atlas legible at arm's length and desaturate weathered faces.
+      // Blend the ridged stock with the porous body of the clay, retaining
+      // some horizontal press marks beneath the weathered surface.
+      diffuseColor.rgb = mix(diffuseColor.rgb, vColor.rgb*vec3(.53,.174,.082)
+         *clamp(.65+1.9*dragged+.52*grit,.44,1.34),.51);
+      float albedo = dot(diffuseColor.rgb, vec3(.38,.47,.15));
+      diffuseColor.rgb = mix(diffuseColor.rgb, albedo * vec3(1.24,.81,.62), .55);
+      diffuseColor.rgb *= clamp(.93 + 1.64*(grit-.14) + 1.5*(patchiness-.14), .46, 1.55);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.38, .30, .218) * (.8 + 1.4 * grit),
-        clamp(.6 * bloom + dust, .0, .76));
-      float clayHeight = dot(sampledDiffuseColor.rgb, vec3(.00195, .0011, .0))
-                      + .00055 * grit + .0007 * bloom;
+        clamp(.71 * bloom + dust, .0, .76));
+      float clayHeight = dot(sampledDiffuseColor.rgb, vec3(.00049, .00035, .0))
+                      + .0043 * grit + .0042 * dragged + .0013 * bloom;
     `).replace('#include <normal_fragment_maps>', `
+      // Map a single fired face from the 6 x 20 scan onto each atlas
+      // cell. Stay inside its mortar so only real geometric joints cast.
+      vec2 cell = vMapUv * vec2(2.,4.);
+      vec2 id = floor(cell);
+      vec2 center = vec2(.37 + id.x*.33 + mod(id.y,2.)*.0833, .025 + id.y*.15);
+      vec2 reliefUV = center + (fract(cell)-.5)*vec2(.132,.037);
+      vec2 pits = texture2D(firedRelief,reliefUV).rg*2.-1.;
       vec2 span = vec2(length(dFdx(vViewPosition)), length(dFdy(vViewPosition)));
       vec2 grad = vec2(dFdx(clayHeight), dFdy(clayHeight)) / max(span, vec2(.00039));
-      normal = perturbNormalArb(-vViewPosition, normal, clamp(grad, vec2(-.65), vec2(.65)), faceDirection);
+      vec2 slope = dFdx(brickPoint);
+      vec2 detail = vec2(dot(slope,pits),dot(dFdy(brickPoint),pits))/max(span,vec2(.00039));
+      normal = perturbNormalArb(-vViewPosition, normal, clamp(grad-3.1*detail, vec2(-.92), vec2(.92)), faceDirection);
     `)
   }
 }
 type Chip = {
   position: T.Vector3, velocity: T.Vector3, spin: T.Vector3, size: T.Vector3,
-  rotation: T.Quaternion, age: number, resting: boolean, rear: boolean
+  rotation: T.Quaternion, age: number, resting: boolean, rear: boolean, below:number
 }
 
 function shard() {
@@ -141,7 +143,7 @@ class Breakout {
   private readonly mesh = new T.InstancedMesh(this.stone.geometry,
     new T.MeshStandardMaterial({ roughness: .96, flatShading: true }), 360)
   private readonly chips: Chip[] = []
-  private readonly dust = new T.Points(new T.BufferGeometry(), new T.ShaderMaterial({
+  private readonly dust = dustCloud({
     transparent: true, depthWrite: false,
     vertexShader: `
       attribute float strength;
@@ -166,7 +168,7 @@ class Breakout {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
-  }))
+  })
   private readonly flecks: { position: T.Vector3, velocity: T.Vector3, age: number, life: number }[] = []
   private readonly transform = new T.Matrix4()
   private readonly rotation = new T.Quaternion()
@@ -177,9 +179,10 @@ class Breakout {
   private readonly plates:Plates
   private readonly depth:number
   private readonly seed:number
-  constructor(group:T.Group, private wall:Bond) {
+  private revision=0
+  constructor(group:T.Group, private wall:Bond, private contacts?:ContactFrame) {
     this.depth=wall.depth; this.seed=wall.seed
-    this.plates=new Plates(group,wall)
+    this.plates=new Plates(group,wall,contacts)
     this.mesh.name = 'Fired clay and joint fragments'
     this.mesh.castShadow = true
     this.mesh.receiveShadow = true
@@ -190,10 +193,12 @@ class Breakout {
     this.mesh.raycast = this.dust.raycast = () => {}
     this.dust.name = 'Airborne mineral fines'
     const g = this.dust.geometry
-    for (const [name, size] of [['position', 3], ['strength', 1], ['diameter', 1]] as const) {
-      g.setAttribute(name, new T.BufferAttribute(new Float32Array(96 * size), size).setUsage(T.DynamicDrawUsage))
+    const instanced=g instanceof T.InstancedBufferGeometry
+    const Attribute=instanced?T.InstancedBufferAttribute:T.BufferAttribute
+    for (const [name, size] of [[instanced?'centre':'position', 3], ['strength', 1], ['diameter', 1]] as const) {
+      g.setAttribute(name, new Attribute(new Float32Array(96 * size), size).setUsage(T.DynamicDrawUsage))
     }
-    g.setDrawRange(0, 0)
+    if(!instanced)g.setDrawRange(0, 0)
     group.add(this.mesh, this.dust)
   }
   private random() { return grain(++this.serial, this.seed, 451) }
@@ -225,7 +230,7 @@ class Breakout {
         spin: new T.Vector3(this.random() - .5, this.random() - .5, this.random() - .5).multiplyScalar(8),
         rotation: new T.Quaternion().setFromEuler(this.delta.set(this.random() * 5, this.random() * 6, this.random() * 5)),
         size: new T.Vector3(size * 1.18, size * (.30 + this.random() * .43), size * (.62 + this.random() * .37)),
-        age: 0, resting: false, rear
+        age: 0, resting: false, rear, below:0
       }
       this.mesh.setColorAt(i, new T.Color(chip.mortar ? 0xb9ac98 : 0xc8704a)
         .multiplyScalar(.62 + this.random() * .69))
@@ -244,7 +249,8 @@ class Breakout {
 
   private step(p: Chip, dt: number) {
     p.age += dt
-    p.velocity.y -= 9.81 * dt
+    const previousBottom=p.position.y-p.below
+    p.velocity.y -= gravity * dt
     p.position.addScaledVector(p.velocity, dt)
     this.rotation.setFromEuler(this.delta.set(p.spin.x * dt, p.spin.y * dt, p.spin.z * dt))
     p.rotation.multiply(this.rotation).normalize()
@@ -255,8 +261,10 @@ class Breakout {
     for (let i = 0; i < vertices.length; i += 3) {
       support = Math.max(support, -m[1] * vertices[i] - m[5] * vertices[i + 1] - m[9] * vertices[i + 2])
     }
-    if (p.position.y <= support) {
-      p.position.y = support
+    p.below=support
+    const floor=this.contacts?.hit(p.position,p.velocity,p.size.x*.53,support,previousBottom)??0
+    if (p.position.y <= floor+support) {
+      p.position.y = floor+support
       if (p.velocity.y < 0) p.velocity.y *= -.23
       p.velocity.x *= .66; p.velocity.z *= .66
       p.spin.multiplyScalar(.52)
@@ -270,9 +278,13 @@ class Breakout {
   }
   update(dt: number) {
     if(dt>0)this.plates.update(dt)
-    const steps = Math.max(1, Math.ceil(dt * 120))
+    const steps = substeps(dt)
+    const revision=this.contacts?.revision??0
+    const wake=revision!==this.revision
+    this.revision=revision
     let moving = false
     this.chips.forEach((p, i) => {
+      if(wake)p.resting=false
       if (p.resting) return
       for (let k = 0; k < steps && !p.resting; k++) this.step(p, dt / steps)
       this.mesh.setMatrixAt(i, this.transform.compose(p.position, p.rotation, p.size))
@@ -280,6 +292,7 @@ class Breakout {
     })
     if (moving) this.mesh.instanceMatrix.needsUpdate = true
     const g = this.dust.geometry
+    const centres=g.attributes.centre??g.attributes.position
     let changed = false, active = false
     this.flecks.forEach((f, index) => {
       if (f.age >= f.life) return
@@ -288,15 +301,17 @@ class Breakout {
       f.velocity.multiplyScalar(Math.exp(-dt * 3.18))
       f.velocity.y -= dt * .64
       const ratio = Math.min(1, f.age / f.life)
-      g.attributes.position.setXYZ(index, f.position.x, Math.max(0, f.position.y), f.position.z)
+      centres.setXYZ(index, f.position.x, Math.max(0, f.position.y), f.position.z)
       g.attributes.strength.setX(index, .205 * (1 - ratio) ** 2)
       g.attributes.diameter.setX(index, .037 + .22 * ratio)
       changed = true
       if (ratio < 1) active = true
     })
     if (changed) {
-      for (const a of Object.values(g.attributes)) a.needsUpdate = true
-      g.setDrawRange(0, active ? this.flecks.length : 0)
+      centres.needsUpdate=g.attributes.strength.needsUpdate=g.attributes.diameter.needsUpdate=true
+      const count=active?this.flecks.length:0
+      if(g instanceof T.InstancedBufferGeometry)g.instanceCount=count
+      else g.setDrawRange(0,count)
     }
   }
   dispose() {
@@ -316,10 +331,11 @@ export class Masonry {
   readonly ready: Promise<unknown>
   private readonly bounds = new T.Box3()
   private readonly field: Bond
-  private readonly materials: T.MeshStandardMaterial[]
+  readonly materials: T.MeshStandardMaterial[]
   private readonly textures: string[] = []
   private readonly intact: WallSection[] = []
   private readonly sections = new Map<number, WallSection[]>()
+  private readonly draws=new PatchDraw()
   private readonly patched = new Map<number, WallMesh>()
   private readonly probes = new Map<number, ReturnType<typeof depthProbe>>()
   // A probe can overhang the nominal tile after a blow. Index the true
@@ -413,6 +429,7 @@ export class Masonry {
     if(list)for(const id of list)d=Math.min(d,this.probes.get(id)!(x,y,back))
     return d
   }
+  contacts?:ContactFrame
   private particles?: Breakout
 
   constructor(width: number, height: number, depth: number, seed: number, chase?:(x:number,y:number)=>number, edits?:Edits) {
@@ -447,6 +464,7 @@ export class Masonry {
     const clay = texture('masonry/human-laid-brick-face-atlas-v3.png', true)
     const aggregate = texture('site-materials/concrete-albedo-512.webp', true)
     const normal = texture('site-materials/concrete-normal-512.webp', false)
+    const relief=texture('masonry/red-brick-normal-1k.webp',false)
     this.ready = Promise.all(pending)
     this.materials = [
       new T.MeshStandardMaterial({ name: 'Striated earthenware', vertexColors: true, map: clay, bumpMap: clay,
@@ -454,7 +472,7 @@ export class Masonry {
       new T.MeshStandardMaterial({ name: 'Mortar and exposed aggregate', vertexColors: true,
         map: aggregate, normalMap: normal, normalScale: new T.Vector2(.84, .84), roughness: .97 })
     ]
-    if (clay && aggregate) earthenware(this.materials[0], aggregate, seed)
+    if (clay && aggregate && relief) earthenware(this.materials[0], aggregate, relief, seed)
     this.build()
   }
 
@@ -467,11 +485,21 @@ export class Masonry {
   }
   private build() {
     const b = this.field
-    // Small sections retain ray and frustum rejection after arbitrary cuts.
-    for (let y = 0; y < b.rows; y += 6) for (let x = 0; x < b.across; x += 8) {
+    for (let y = 0; y < b.rows; y += sectionRows) for (let x = 0; x < b.across; x += sectionColumns) {
       const surface = new Surface(b)
-      for (let j = y; j < Math.min(y + 6, b.rows); j++) for (let i = x; i < Math.min(x + 8, b.across); i++) {
-        surface.patch(j * b.across + i, false)
+      const endX=Math.min(x+sectionColumns,b.across),endY=Math.min(y+sectionRows,b.rows)
+      for (let j = y; j < endY; j++) for (let i = x; i < endX; i++) {
+        const tile=j*b.across+i
+        if(!b.dirty.has(tile)){surface.patch(tile,false);continue}
+        // Retain a separate depth probe for the fine contact solver. Only
+        // new strikes need an independently replaceable GPU mesh.
+        const patch=new Surface(b)
+        patch.patch(tile,true)
+        const geometry=patch.geometry()
+        this.probes.set(tile,depthProbe(geometry,b.depth))
+        this.indexPatch(tile,geometry)
+        surface.append(tile,geometry)
+        b.dirty.delete(tile)
       }
       const mesh = this.mesh(surface.geometry(), 'Fired masonry')
       const section = { surface, mesh, probe: depthProbe(mesh.geometry, b.depth) }
@@ -502,31 +530,38 @@ export class Masonry {
     }
     for (const tile of b.dirty) {
       let geometry = prepared && verifiedMesh(b,tile,prepared)
+      const bins=geometry&&prepared?.find(p=>p.tile===tile)?.bins
       if (!geometry) {
         const patch = new Surface(b)
         patch.patch(tile, true)
         geometry = patch.geometry()
       }
-      this.probes.set(tile, depthProbe(geometry, b.depth))
+      this.probes.set(tile, depthProbe(geometry, b.depth, bins))
       this.bounds.union(geometry.boundingBox!)
       this.indexPatch(tile,geometry)
       const old = this.patched.get(tile)
       if (old) {
-        old.geometry.dispose()
-        old.geometry = geometry
+        const previous=old.geometry
+        old.geometry=geometry
+        this.draws.change(old,previous)
+        previous.dispose()
       } else {
-        const index = Math.floor(tile / b.across / 6) * Math.ceil(b.across / 8) + Math.floor(tile % b.across / 8)
+        const index = Math.floor(tile / b.across / sectionRows) * Math.ceil(b.across / sectionColumns)
+          + Math.floor(tile % b.across / sectionColumns)
         const { mesh, surface } = this.intact[index]
         surface.cover(mesh.geometry, tile)
-        this.patched.set(tile, this.mesh(geometry, 'Fracture · shell and exposed webs'))
+        const face=this.mesh(geometry, 'Fracture · shell and exposed webs')
+        this.patched.set(tile,face)
+        this.draws.change(face)
       }
     }
+    this.draws.flush()
     b.dirty.clear()
     this.group.updateWorldMatrix(true, true)
   }
 
   prepareDebris(){
-    return this.particles??=new Breakout(this.group,this.field)
+    return this.particles??=new Breakout(this.group,this.field,this.contacts)
   }
   flake(point:T.Vector3,radius:number,volume:number){
     this.prepareDebris().emit(point,radius,volume,false)
@@ -577,6 +612,7 @@ export class Masonry {
     this.intact.length = 0
     this.sections.clear()
     this.bounds.makeEmpty()
+    this.draws.dispose()
     this.patched.clear()
     this.probes.clear()
     this.patchCells.clear();this.occupied.clear();this.samples.clear();this.grids=new WeakMap()

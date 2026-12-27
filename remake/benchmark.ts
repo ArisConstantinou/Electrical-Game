@@ -1,3 +1,4 @@
+import {isGPU} from './graphics'
 import {PerspectiveCamera} from 'three'
 import type {World} from './world'
 
@@ -59,11 +60,12 @@ export function openBenchmark(host:HTMLElement,world:World,close:()=>void):()=>v
     status.textContent='Warming up'
     bar.style.transform='scaleX(0)'
     get('.scope').textContent=[world.plan.finished?'Finished house':'Construction site',
-      world.ultra?'Ultra':'Standard',canvas.width+' × '+canvas.height].join(' · ')
+      isGPU(renderer)?'WebGPU':'WebGL2',world.water.waterBackend==='wasm'?'WASM':'JS',
+      world.ultra?'Ultra':'Standard',world.canyon.strength?'Canyon '+Math.round(world.canyon.strength*100)+'%':'Original',canvas.width+' × '+canvas.height].join(' · ')
     timing.textContent=pan?'1 s warm-up · 5 s camera pan':'1 s warm-up · 5 s fixed view'
     function tick(now:number){
       if(disposed||frame===null)return
-      if(document.hidden||renderer.getContext().isContextLost()){interrupted();return}
+      if(document.hidden||(!isGPU(renderer)&&renderer.getContext().isContextLost())){interrupted();return}
       if(first<0)first=now
       if(start<0&&now-first>=warmup&&warmFrames>=3){
         start=previous=now
@@ -82,6 +84,7 @@ export function openBenchmark(host:HTMLElement,world:World,close:()=>void):()=>v
         camera.rotateY(.31*Math.sin(2*Math.PI*progress))
       }
       renderer.render(scene,camera)
+      world.canyon.draw(renderer)
       if(progress<1){frame=requestAnimationFrame(tick);return}
       const elapsed=now-start
       samples.sort((a,b)=>a-b)

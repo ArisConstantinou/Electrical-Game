@@ -1,16 +1,19 @@
 import * as T from 'three'
 
-// The wall builders emit neighbouring cells consecutively. A linear pass over
-// the index is enough to bound short runs, even on a freshly remeshed lip.
-const span=64*3
-function batches(position:T.BufferAttribute,index:T.BufferAttribute){
-  const p=position.array,ix=index.array
-  const boxes=new Float32Array(6*Math.ceil(ix.length/span))
-  for(let i=0,k=0;i<ix.length;i+=span,k+=6){
+// Runs follow the builders' original triangle order, including for solid
+// fittings emitted without an index. Only refine the runs a ray reaches.
+const span=64*3,leaf=4*3
+type Positions=T.BufferAttribute|T.InterleavedBufferAttribute
+function bounds(position:Positions,index:T.BufferAttribute|null,start:number,stop:number,step:number){
+  const p=position.array,ix=index?.array
+  const packed=position instanceof T.InterleavedBufferAttribute
+  const stride=packed?position.data.stride:3,offset=packed?position.offset:0
+  const boxes=new Float32Array(6*Math.ceil((stop-start)/step))
+  for(let i=start,k=0;i<stop;i+=step,k+=6){
     let x=Infinity,y=Infinity,z=Infinity,X=-Infinity,Y=-Infinity,Z=-Infinity
-    const end=Math.min(ix.length,i+span)
+    const end=Math.min(stop,i+step)
     for(let j=i;j<end;j++){
-      const a=ix[j]*3,u=p[a],v=p[a+1],w=p[a+2]
+      const a=(ix?ix[j]:j)*stride+offset,u=p[a],v=p[a+1],w=p[a+2]
       if(u<x)x=u
       if(v<y)y=v
       if(w<z)z=w
@@ -21,16 +24,24 @@ function batches(position:T.BufferAttribute,index:T.BufferAttribute){
     boxes[k]=x;boxes[k+1]=y;boxes[k+2]=z
     boxes[k+3]=X;boxes[k+4]=Y;boxes[k+5]=Z
   }
-  return {boxes,position,index,pv:position.version,iv:index.version}
+  return boxes
 }
 
-/** Narrow only World.aim's candidate set. Three still intersects the original
+// Aim, tool contact and hose rays can all visit the same cut in one frame.
+// Only local-space geometry is shared. Transforms, groups and draw ranges
+// belong to the live mesh and are read on every query.
+const cache=new WeakMap<T.BufferGeometry,{
+  position:Positions,index:T.BufferAttribute|null,pv:number,iv:number|undefined,
+  boxes:Float32Array,leaves:Float32Array[]
+}>()
+
+/** Narrow only the candidate set. Three still intersects the original
  * vertices, using the active material, face winding, draw range and near/far. */
 export class WallRay{
-  private cache=new WeakMap<T.BufferGeometry,ReturnType<typeof batches>>()
   private local=new T.Ray()
   private inverse=new T.Matrix4()
   private box=new T.Box3()
+  private sphere=new T.Sphere()
   private candidate=new T.Mesh<T.BufferGeometry,T.Material[]>(new T.BufferGeometry(),[])
   private hits:T.Intersection[]=[]
 
@@ -62,34 +73,55 @@ export class WallRay{
   private mesh(ray:T.Raycaster,mesh:T.Mesh){
     const g=mesh.geometry,p=g.attributes.position,index=g.index,range=g.drawRange
     const multi=Array.isArray(mesh.material)
-    if(!index||index.count<4*span||!(p instanceof T.BufferAttribute)||p.itemSize!==3||
+    const count=index?.count??p?.count
+    if(count<=span||!p||p.itemSize!==3||
+       (index&&(index.itemSize!==1||index.normalized))||
        p.normalized||!(p.array instanceof Float32Array)||mesh.morphTargetInfluences||
        mesh.getVertexPosition!==T.Mesh.prototype.getVertexPosition||range.start%3||
        (multi&&g.groups.some(group=>group.start%3))){
       mesh.raycast(ray,this.hits)
       return
     }
+    // Many fittings have no box. Do Three's sphere test before allocating
+    // bounds for a detailed fitting on the opposite side of the room.
+    if(!g.boundingBox){
+      if(!g.boundingSphere)g.computeBoundingSphere()
+      const sphere=this.sphere.copy(g.boundingSphere!).applyMatrix4(mesh.matrixWorld)
+      const line=this.local.copy(ray.ray).recast(ray.near)
+      if(!sphere.containsPoint(line.origin)&&(!line.intersectSphere(sphere,this.box.min)||
+         line.origin.distanceToSquared(this.box.min)>(ray.far-ray.near)**2))return
+    }
     const local=this.local.copy(ray.ray).applyMatrix4(this.inverse.copy(mesh.matrixWorld).invert())
     if(g.boundingBox&&!local.intersectsBox(g.boundingBox))return
-    let cache=this.cache.get(g)
-    if(!cache||cache.index!==index||cache.position!==p||cache.iv!==index.version||cache.pv!==p.version){
-      cache=batches(p,index)
-      this.cache.set(g,cache)
+    let runs=cache.get(g)
+    // The WebGPU hammer packs its position stream alongside normals
+    // and finish attributes. Track the backing buffer's update counter.
+    const pv=p instanceof T.InterleavedBufferAttribute?p.data.version:p.version
+    if(!runs||runs.index!==index||runs.position!==p||runs.iv!==index?.version||runs.pv!==pv){
+      runs={boxes:bounds(p,index,0,count,span),leaves:[],position:p,index,pv,iv:index?.version}
+      cache.set(g,runs)
     }
     // A scratch geometry borrows the live buffers. Its groups clip the draw
     // to candidate runs without mutating the real mesh or any shared material.
-    const proxy=this.candidate,view=proxy.geometry,boxes=cache.boxes
-    view.clearGroups()
+    const proxy=this.candidate,view=proxy.geometry,boxes=runs.boxes
+    view.groups.length=0
     for(let group=0;group<(multi?g.groups.length:1);group++){
       const part=multi?g.groups[group]:undefined
       const start=Math.max(range.start,part?.start??0)
-      const stop=Math.min(index.count,range.start+range.count,part?part.start+part.count:Infinity)
+      const stop=Math.min(count,range.start+range.count,part?part.start+part.count:Infinity)
       for(let i=Math.floor(start/span)*span;i<stop;i+=span){
-        const k=i/span*6
+        const slot=i/span,k=slot*6
         this.box.min.fromArray(boxes,k);this.box.max.fromArray(boxes,k+3)
         if(!local.intersectsBox(this.box))continue
-        const first=Math.max(i,start)
-        view.addGroup(first,Math.min(i+span,stop)-first,part?.materialIndex??0)
+        const fine=runs.leaves[slot]??=bounds(p,index,i,Math.min(count,i+span),leaf)
+        const end=Math.min(i+span,stop)
+        for(let j=i,b=0;j<end;j+=leaf,b+=6){
+          if(j+leaf<=start)continue
+          this.box.min.fromArray(fine,b);this.box.max.fromArray(fine,b+3)
+          if(!local.intersectsBox(this.box))continue
+          const first=Math.max(j,start)
+          view.addGroup(first,Math.min(j+leaf,end)-first,part?.materialIndex??0)
+        }
       }
     }
     if(!view.groups.length)return

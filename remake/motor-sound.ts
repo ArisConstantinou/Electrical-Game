@@ -88,7 +88,9 @@ export class MotorSound{
       node.disconnect();gain.disconnect();pan.disconnect();this.active.delete(voice)
     }
     if(braking){
-      const seconds=(r.stop-r.brake)/rate
+      // The long first-person brake includes residual percussion. A crew
+      // tool can already be stowed by this point, so give it a short stop.
+      const seconds=slot?Math.min(.075,(r.stop-r.brake)/rate):(r.stop-r.brake)/rate
       gain.gain.setValueAtTime(volume,t+seconds-.033)
       gain.gain.linearRampToValueAtTime(0,t+seconds)
       node.start(t,r.brake)

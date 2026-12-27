@@ -1,14 +1,56 @@
 import assert from 'node:assert/strict'
 import './free-chase-cases'
+import {shiftClockCases} from './shift-clock-cases'
+shiftClockCases()
+import {runPlanBuilderCases} from './plan-builder-cases'
+runPlanBuilderCases()
+import {planHeightCases} from './plan-height-cases'
+await planHeightCases()
 import {powerToolCases,motorCases} from './power-tool-cases'
 powerToolCases()
 await motorCases()
 import {triggerCases} from './trigger-cases'
 await triggerCases()
+import {physicsCases} from './physics-cases'
+import {supplyCases} from './supply-cases'
+physicsCases()
+await supplyCases()
 import {impactCases} from './impact-cases'
 impactCases()
+import {inspectionCases} from './inspection-cases'
+inspectionCases()
+import {canyonCases} from './canyon-cases'
+canyonCases()
+import {wallMoistureCases} from './wall-moisture-cases'
+import {slabRunoffCases} from './slab-runoff-cases'
+import {runoffSolverCases} from './runoff-solver-cases'
+import {waterTargetCases} from './water-target-cases'
+import {siteBufferCases} from './site-buffer-cases'
+import {crewLadderGripCases} from './crew-ladder-grip-cases'
+import {trowelLoadCases} from './trowel-load-cases'
 import {armCases} from './arm-cases'
+import {pvcStockCases} from './pvc-stock-cases'
+import {stepClearanceCases} from './step-clearance-cases'
+import {columnPoses} from './column-poses'
+import {crewSlideCases} from './crew-slide-cases'
+import {crewFeedCases} from './crew-feed-cases'
+import {crewMotionCases} from './crew-motion-cases'
+import {crewWallCases} from './crew-wall-cases'
+columnPoses()
+stepClearanceCases()
+pvcStockCases()
+wallMoistureCases()
+slabRunoffCases()
+runoffSolverCases()
+waterTargetCases()
+siteBufferCases()
+await crewLadderGripCases()
+trowelLoadCases()
 await armCases()
+await crewSlideCases()
+await crewFeedCases()
+await crewMotionCases()
+await crewWallCases()
 import {freeBoxCases} from './free-box-cases'
 freeBoxCases()
 import {wallRayCases} from './wall-ray-cases'
@@ -16,9 +58,23 @@ wallRayCases()
 import {crewCases} from './crew-cases'
 crewCases()
 import {sprayCases} from './spray-cases'
+import {sprayPathCases} from './spray-path-cases'
+sprayPathCases()
 sprayCases()
 import {sprayInstallCases} from './spray-install-cases'
 sprayInstallCases()
+import {clipboardSiteCases} from './clipboard-site-cases'
+clipboardSiteCases()
+import {dbCases} from './db-cases'
+dbCases()
+import {crewCommandCases} from './crew-command-cases'
+import {orderDraftCases} from './order-draft-cases'
+import {workDateCases} from './work-date-cases'
+crewCommandCases()
+orderDraftCases()
+workDateCases()
+import {floorPipeCases} from './floor-pipe-cases'
+floorPipeCases()
 import {crewPipeCases} from './crew-pipe-cases'
 crewPipeCases()
 import {mixerCases} from './mixer-cases'
@@ -148,8 +204,29 @@ for(target=0;target<2;target++){
   }
   assert.equal(work.stage,4)
   act('level',50);assert.equal(work.stage,5)
-  act('cutter',4);assert.equal(work.stage,6)
-  act('spring',32);assert.equal(work.stage,7)
+  work.equip('cutter');run(19)
+  frame(true,true);assert.ok(work.cutPipe,'First tap must trigger a cut')
+  frame(false,false,true);assert.equal(work.cutPipe,false)
+  frame(true,true);assert.equal(work.cutPipe,false,'Reusing the same cut must not bring up more PVC')
+  frame(false,false,true)
+  assert.equal(work.stage,6)
+  work.equip('spring');run(19)
+  for(let n=0;n<36;n++){
+    work.sense(null)
+    work.update(1/60,true,n===0,false)
+    assert.equal(work.bendPipe,0)
+  }
+  for(let n=0;n<12;n++)frame(true)
+  assert.ok(!work.jobs[target].bent,'Holding away from a fitting must not pre-charge the bend')
+  assert.ok(work.bendPipe>.4&&work.bendPipe<.5)
+  frame(false,false,true)
+  assert.equal(work.bendPipe,0);assert.equal(work.stage,6)
+  for(let n=0;n<32;n++)frame(true,n===0)
+  assert.equal(work.bendPipe,1)
+  frame(false,false,true)
+  assert.equal(work.bendPipe,0);assert.equal(work.stage,7)
+  assert.ok(work.jobs[target].bent)
+  run(3);assert.equal(work.bendPipe,0,'Aiming at a formed bend must not reload the pipe')
   act('spring',5);assert.equal(work.stage,8)
   act('trowel',33);run(90)
   assert.ok(work.jobs[target].secured)

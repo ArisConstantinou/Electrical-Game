@@ -1,4 +1,6 @@
+import {gravity,substeps,type ContactFrame} from './physics'
 import * as T from 'three'
+import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import {clamp} from './plan'
 import {sandFinish, type DepthReader} from './mortar'
 
@@ -246,9 +248,13 @@ export class Film {
   }
 }
 
-// The same irregular aggregate travels on the blade and along the cast.
+// Airborne paste and small splashes share a light mesh. Weld the polyhedron
+// before shaping so adjacent faces share their normals across the UV seam.
 export function clod(){
-  const g=new T.IcosahedronGeometry(1,4),p=g.getAttribute('position')
+  const shell=new T.IcosahedronGeometry(1,4)
+  shell.deleteAttribute('normal');shell.deleteAttribute('uv')
+  const g=mergeVertices(shell),p=g.getAttribute('position')
+  shell.dispose()
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
     const r=1+.088*Math.sin(5*x+3*y)*Math.cos(7*z-y)+.048*Math.sin(12*y+5*z+2*x)
@@ -265,9 +271,10 @@ export function clod(){
 }
 
 type Flight={from:T.Vector3,to:T.Vector3,time:number,duration:number,body:Skin,onHit:()=>void}
-type Drop={p:T.Vector3,v:T.Vector3,age:number,scale:number}
+type Drop={p:T.Vector3,v:T.Vector3,age:number,scale:number,rest:boolean,revision:number}
 
 export class Throws {
+  contacts?:ContactFrame
   private casts:Flight[]=[]
   private drops:Drop[]=[]
   private spots:T.InstancedMesh
@@ -297,7 +304,7 @@ export class Throws {
       const v=new T.Vector3(Math.random()-.5,Math.random()-.34,Math.random()-.5)
       v.addScaledVector(normal,-v.dot(normal)).multiplyScalar(.38+power*.59)
       v.addScaledVector(normal,.025+Math.random()*.15)
-      this.drops.push({p:p.clone(),v,age:0,scale:.06+Math.random()*.13})
+      this.drops.push({p:p.clone(),v,age:0,rest:false,revision:0,scale:.06+Math.random()*.13})
     }
     if(this.drops.length>96)this.drops.splice(0,this.drops.length-96)
   }
@@ -308,7 +315,7 @@ export class Throws {
       if(c.time<0)continue
       const t=min(1,c.time/c.duration)
       b.visible=true;b.position.lerpVectors(c.from,c.to,t)
-      b.position.y+=4.905*c.duration*c.duration*t*(1-t)
+      b.position.y+=gravity*.5*c.duration*c.duration*t*(1-t)
       b.rotation.set(t*2.9,t*1.3,t*.7)
       const s=1-max(0,t-.76)*3.25
       b.scale.set(1+.28*t,s,1.14*s)
@@ -322,15 +329,21 @@ export class Throws {
       const d=this.drops[i]
       d.age+=dt
       if(d.age>12){this.drops.splice(i,1);continue}
-      const h=.002*d.scale
-      if(d.p.y>h){
-        d.p.addScaledVector(d.v,dt)
-        d.v.y-=9.81*dt
-        d.p.y=max(h,d.p.y)
+      const h=.0036*d.scale,revision=this.contacts?.revision??0
+      if(d.revision!==revision){d.rest=false;d.revision=revision}
+      if(!d.rest){
+        const count=substeps(dt),step=dt/count
+        for(let j=0;j<count&&!d.rest;j++){
+          const previous=d.p.y-h
+          d.v.y-=gravity*step
+          d.p.addScaledVector(d.v,step)
+          const floor=this.contacts?.hit(d.p,d.v,.012*d.scale,h,previous,0)??0
+          if(d.p.y<=floor+h){d.p.y=floor+h;d.v.set(0,0,0);d.rest=true}
+        }
       }
       const s=d.scale*min(1,12-d.age)
       m.position.copy(d.p)
-      if(d.p.y<=h)m.scale.set(1.45*s,.21*s,1.25*s)
+      if(d.rest)m.scale.set(1.45*s,.21*s,1.25*s)
       else m.scale.set(.84*s,s*(1+abs(d.v.y)*.15),s)
       m.updateMatrix();this.spots.setMatrixAt(i,m.matrix)
     }

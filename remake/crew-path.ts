@@ -1,4 +1,5 @@
 import type {Plan,Solid} from './plan'
+import type {CrewPose} from './crew-task'
 
 export type GroundPoint={x:number,z:number}
 export type Traffic=GroundPoint&{r:number}
@@ -12,22 +13,63 @@ const moves=[-1,1,-width,width,-width-1,-width+1,width-1,width+1]
 // Cache only the fixed slab footprint. Player, footstep reservations and
 // other workers are sampled again at the start of every new stride.
 export class CrewPath {
-  private panels:{x:number,z:number,c:number,s:number,w:number,d:number}[]=[]
+  private panels:{x:number,z:number,c:number,s:number,w:number,d:number,top:number}[]=[]
+  private wallCount:number
+  private fixedCount:number
+  private props:Solid[]=[]
   private grid?:Uint8Array
+  private platform?:Solid
+  private deckCos=1
+  private deckSin=0
   private next=new Int32Array(count)
   private queue=new Int32Array(count)
   constructor(plan:Plan,solids:Solid[]){
+    this.wallCount=plan.walls.length
     for(const w of plan.walls){
       const c=Math.cos(w.yaw),s=Math.sin(w.yaw)
-      this.panels.push({x:w.x-s*w.depth/2,z:w.z-c*w.depth/2,c,s,w:w.width/2,d:w.depth/2})
+      this.panels.push({x:w.x-s*w.depth/2,z:w.z-c*w.depth/2,c,s,w:w.width/2,d:w.depth/2,top:w.height})
     }
     for(const b of solids){
-      if(b.top<.05||Math.abs(b.x)>5.4+b.w*.5||Math.abs(b.z)>4.4+b.d*.5)continue
-      this.panels.push({x:b.x,z:b.z,c:1,s:0,w:b.w/2,d:b.d/2})
+      if(b.movable)this.props.push(b)
+      else if(!b.platform&&b.top>=.05)this.panel(b,this.panels.length)
     }
+    this.fixedCount=this.panels.length
+    this.refreshProps()
+  }
+  private panel(b:Solid,i:number){
+    const c=Math.cos(b.yaw??0),s=Math.sin(b.yaw??0),w=b.w/2,d=b.d/2
+    if(Math.abs(b.x)>5.4+Math.abs(c)*w+Math.abs(s)*d||
+       Math.abs(b.z)>4.4+Math.abs(s)*w+Math.abs(c)*d)return false
+    const old=this.panels[i]
+    if(!old||old.x!==b.x||old.z!==b.z||old.c!==c||old.s!==s||old.w!==w||old.d!==d){
+      this.panels[i]={x:b.x,z:b.z,c,s,w,d,top:b.top}
+      this.grid=undefined
+    }
+    return true
+  }
+  // Keep the worker's own collider and ladder out of the cached floor.
+  // Moving an object in the player's hands leaves the open cells intact.
+  refreshProps(){
+    let count=this.fixedCount
+    for(const b of this.props){
+      if(!b.held&&b.top>0&&(b.base??0)<1.8&&this.panel(b,count))count++
+    }
+    if(count!==this.panels.length)this.grid=undefined
+    this.panels.length=count
+  }
+  setPlatform(b?:Solid){
+    this.platform=b
+    this.deckCos=Math.cos(b?.yaw??0)
+    this.deckSin=Math.sin(b?.yaw??0)
+    this.grid=undefined
   }
   open(x:number,z:number){
     if(Math.abs(x)>4.70||Math.abs(z)>3.70)return false
+    const deck=this.platform
+    if(deck){
+      const u=x-deck.x,v=z-deck.z,c=this.deckCos,s=this.deckSin
+      if(Math.abs(c*u-s*v)<deck.w*.5+.316&&Math.abs(s*u+c*v)<deck.d*.5+.316)return false
+    }
     for(const b of this.panels){
       const u=x-b.x,v=z-b.z
       const a=Math.max(0,Math.abs(b.c*u-b.s*v)-b.w)
@@ -35,6 +77,50 @@ export class CrewPath {
       if(a*a+h*h<.316*.316)return false
     }
     return true
+  }
+  // A clear patch around a corner is useless if a partition separates
+  // the apprentice from the mark. Test the line to the buried contact,
+  // excluding only the wall face on which the operation takes place.
+  private reaches(x:number,z:number,p:CrewPose){
+    const t=p.target
+    for(let i=0;i<this.wallCount;i++){
+      const b=this.panels[i]
+      if(b.top<Math.min(1.3,t.y))continue
+      const a=b.c*(x-b.x)-b.s*(z-b.z),h=b.s*(x-b.x)+b.c*(z-b.z)
+      const u=b.c*(t.x-x)-b.s*(t.z-z),v=b.s*(t.x-x)+b.c*(t.z-z)
+      if(Math.abs(h+v)<=b.d+.04&&Math.abs(a+u)<=b.w+.002&&
+        Math.abs(b.c*Math.sin(p.yaw)-b.s*Math.cos(p.yaw))<.0001)continue
+      if(Math.abs(u)<1e-8&&Math.abs(a)>b.w||Math.abs(v)<1e-8&&Math.abs(h)>b.d)continue
+      const dx=Math.abs(u)<1e-8?1e-8:u,dz=Math.abs(v)<1e-8?1e-8:v
+      if(Math.max(0,-a/dx-b.w/Math.abs(dx),-h/dz-b.d/Math.abs(dz))<=
+         Math.min(1,-a/dx+b.w/Math.abs(dx),-h/dz+b.d/Math.abs(dz)))return false
+    }
+    return true
+  }
+  // Fan the stance around the exact target, on its own side of the wall.
+  // Prefer a small turn over repeatedly crossing between nearby openings.
+  chiselStance(p:CrewPose,previous:CrewPose|null){
+    if(this.open(p.x,p.z))return
+    const t=p.target
+    const reach=(p.x-t.x)*Math.sin(p.yaw)+(p.z-t.z)*Math.cos(p.yaw)
+    const side=(p.x-t.x)*Math.cos(p.yaw)-(p.z-t.z)*Math.sin(p.yaw)
+    const last=previous?.action==='chisel'&&previous.target.distanceToSquared(t)<.18*.18?previous:null
+    let best=Infinity,bx=p.x,bz=p.z,facing=p.yaw
+    for(let i=-30;i<=30;i++){
+      const angle=i*.04,yaw=p.yaw+angle,s=Math.sin(yaw),c=Math.cos(yaw)
+      // The intended stance is clamped away from the jamb. Do not send
+      // the feet back around that jamb when the mark is near its edge.
+      if(angle*side<-.0001)continue
+      for(let j=-4;j<=7;j++){
+        const r=reach+j*.02
+        const x=t.x+r*s,z=t.z+r*c
+        const cost=Math.abs(angle)*.15+Math.abs(r-reach)+
+          (last?.085*Math.hypot(last.x-x,last.z-z):0)
+        if(cost>=best||!this.open(x,z)||!this.reaches(x,z,p))continue
+        best=cost;bx=x;bz=z;facing=yaw
+      }
+    }
+    p.x=bx;p.z=bz;p.yaw=facing
   }
   // An approaching player can enter the safety margin between steps.
   // Allow retreat from an initial overlap, never travel through it.
@@ -46,8 +132,34 @@ export class CrewPath {
       const t=len?Math.min(1,along/len):0
       if((x-t*u)**2+(z-t*v)**2<p.r*p.r)return false
     }
-    const n=Math.max(1,Math.ceil(Math.sqrt(len)/.043))
-    for(let i=1;i<=n;i++)if(!this.open(a.x+u*i/n,a.z+v*i/n))return false
+    // Sweep the complete centre segment against each rounded footprint.
+    // Sampling along a step can jump over a thin corner near a doorway.
+    if(!this.open(b.x,b.z))return false
+    const radius=.316
+    for(const box of this.panels){
+      const x=a.x-box.x,z=a.z-box.z
+      const px=box.c*x-box.s*z,pz=box.s*x+box.c*z
+      const sx=box.c*u-box.s*v,sz=box.s*u+box.c*v
+      const ax=Math.abs(sx),az=Math.abs(sz)
+      const dx=Math.abs(px+.5*sx)-.5*ax-box.w,dz=Math.abs(pz+.5*sz)-.5*az-box.d
+      if(dx>=radius||dz>=radius)continue
+      // The rounded rectangle is two crossing strips and four disks.
+      const separation=Math.abs(px*sz-pz*sx)-box.w*az-box.d*ax
+      if(dz<0&&separation<=radius*az||dx<0&&separation<=radius*ax)return false
+      for(let i=-1;i<=1;i+=2)for(let j=-1;j<=1;j+=2){
+        const cx=px-i*box.w,cz=pz-j*box.d
+        const t=len?Math.max(0,Math.min(1,-(cx*sx+cz*sz)/len)):0
+        if((cx+t*sx)**2+(cz+t*sz)**2<radius*radius)return false
+      }
+    }
+    const deck=this.platform
+    if(deck){
+      const x=a.x-deck.x,z=a.z-deck.z,c=this.deckCos,s=this.deckSin
+      const px=c*x-s*z,pz=s*x+c*z,sx=c*u-s*v,sz=s*u+c*v
+      const w=deck.w*.5+radius,d=deck.d*.5+radius
+      if(Math.abs(px+sx*.5)<w+Math.abs(sx)*.5&&Math.abs(pz+sz*.5)<d+Math.abs(sz)*.5&&
+         Math.abs(px*sz-pz*sx)<=w*Math.abs(sz)+d*Math.abs(sx))return false
+    }
     return true
   }
   // Trace backwards through a 10 cm grid, then pull the route taut with

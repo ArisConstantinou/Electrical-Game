@@ -3,6 +3,7 @@ import {Vector3} from 'three'
 import {Bond,Surface,type Loss} from '../remake/fracture'
 import {forecast} from '../remake/impact.worker'
 import {verifiedMesh,type Response} from '../remake/impact'
+import {indexDepth} from '../remake/depth-index'
 import {fragments} from '../remake/rubble'
 import {flake} from '../remake/flake'
 
@@ -41,6 +42,12 @@ export function impactCases(){
     assert.deepEqual(baked.index!.array,live.index!.array)
     assert.deepEqual(baked.groups,live.groups)
     assert.deepEqual(baked.boundingSphere,live.boundingSphere)
+    live.computeBoundingBox()
+    assert.deepEqual(baked.boundingBox,live.boundingBox)
+    const bins=patches.find(p=>p.tile===id)!.bins,local=indexDepth(live)
+    assert.deepEqual(Int32Array.from(bins.heads),local.heads)
+    assert.deepEqual(Int32Array.from(bins.links),local.links.subarray(0,bins.links.length))
+    assert.ok(!local.links.subarray(bins.links.length).some(Boolean))
     baked.dispose();live.dispose()
   }
   const tile=wall.tileAt(point.x,point.y)

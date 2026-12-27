@@ -1,15 +1,18 @@
+import {finishes as surfaces} from '../surface'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import {tileHeight as floorTop} from '../physics'
 import { initialPlan } from '../plan'
 import { SiteKit, sequence } from '../site-kit'
 
-const moduleSize=.6, joint=.0026, floorTop=.014, ceiling=2.775
+const moduleSize=.6, joint=.0026, ceiling=2.775
 const {sin,cos,abs,min,max,PI}=Math
 
 // Each piece is cut from a different part of the aggregate scan. The colour
 // variation in fired porcelain is much quieter than the original screed.
 function ceramic(kit:SiteKit,name:string,tint:number,roughness:number){
   const m=kit.material(name,tint,roughness,1.08,'concrete_floor-albedo-512.webp','concrete_floor-normal-512.webp',.076)
+  surfaces.set(m,{kind:'porcelain'})
   m.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
       vec3 mineral = texture2D(map, vMapUv).rgb;
@@ -83,6 +86,7 @@ function paving(kit:SiteKit){
 function plasterCeiling(kit:SiteKit){
   const finish=kit.material('Ceiling · warm white skim',0xf3efe4,.92,1.7,
     'plastered_wall_03-albedo-512.webp','plastered_wall_03-normal-512.webp',.105)
+  surfaces.set(finish,{kind:'skim'})
   finish.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
       diffuseColor.rgb *= .93 + .098*texture2D(map, vMapUv).g;

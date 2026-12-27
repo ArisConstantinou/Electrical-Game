@@ -1,6 +1,6 @@
 import {Vector3,type Group} from 'three'
 import {BoxPreview} from './box-preview'
-import {install} from './installation'
+import {finishPlaced,install} from './installation'
 import {bedding} from './mortar'
 import {Film} from './slurry'
 import {disposeGroup,type Aim,type Wall} from './world'
@@ -66,6 +66,7 @@ export class FreeBoxes{
   }
   private check(b:Box,crew=false){
     const h=halfWidth(b),{work}=this
+    if(work.db?.occupies(b.wall,b.x,b.y,b.back,h+.015))return fail('DB-01 in the way')
     if(this.items.some(a=>a.wall===b.wall&&a.back===b.back&&Math.abs(a.x-b.x)<halfWidth(a)+h+.004&&Math.abs(a.y-b.y)<.078))
       return fail('Another box occupies this recess')
     if(!b.back){
@@ -106,6 +107,7 @@ export class FreeBoxes{
       ports,placed:true,angle:b.angle??0,mortar:b.mortar??0,wet:0,pipe:false,bent:false,cut:false,secured:false
     },b.wall.spec)
     if(b.back){group.rotation.y=Math.PI;group.position.z=-b.wall.spec.depth}
+    finishPlaced(group,this.work.world)
     b.wall.objects.add(group)
     this.art.set(b.id,group)
     const bed=this.beds.get(b.id)
@@ -225,6 +227,7 @@ export class FreeBoxes{
     const b=this.near(hit)
     if(!b)return 'Aim at a fitted box'
     if(this.crewApplying(b.id))return 'Wait for the mortar to settle'
+    if(this.work.pvc.reserved?.(b.id).length)return 'Recall the apprentice before lifting this box'
     if(this.work.pvc.used(b.id).length)return 'Lift connected PVC first · L then R'
     this.work.pvc.forget(b)
     disposeGroup(this.art.get(b.id)!)

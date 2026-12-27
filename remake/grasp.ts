@@ -19,10 +19,21 @@ export class FingerFit{
   wrap(fingers:Map<string,{b:Bone}>,side:'R'|'L',grip:Grip,tool:string,pressure:number){
     const s=side==='R'?1:-1,r=grip.thickness
     const trigger=s===1&&['hammer','drill','driver','hose'].includes(tool)
+    const shear=tool==='cutter'&&side==='R'
+    const travel=shear?.61*(1-pressure):0
+    const cos=Math.cos(travel),sin=Math.sin(travel)
     this.intoGrip.copy(grip.q).invert()
     for(const digit of digits){
       this.base.copy(this.rotation)
       this.at.copy(this.origin)
+      if(shear){
+        // Fit the digits in the plane of the shears, measured from the
+        // hinge. Palm and thumb sit on the spine as the lever rotates.
+        this.base.premultiply(grip.q)
+        this.at.applyQuaternion(grip.q).add(grip.p)
+        this.at.y+=.052
+        this.at.z-=.010
+      }
       for(let j=1;j<=3;j++){
         const bone=fingers.get(digit+'.0'+j+'.'+side)!.b
         this.at.add(this.axis.copy(bone.position).applyQuaternion(this.base))
@@ -37,18 +48,20 @@ export class FingerFit{
           }else{
             this.aim.set(j===1?.008-x:-.029-x,0,(j===3?-.021:-.038)-z)
           }
-        }else if(tool==='cutter'){
-          // Thumb follows the moving handle while the pads draw the
-          // stationary leg into the palm. Both handles close about the pin.
+        }else if(shear){
           if(digit==='thumb'){
-            if(j===1)this.aim.set(.028-.009*pressure-x,.016-y,.029-z)
-            else if(j===2)this.aim.set(.006-x,.031-y,.021-z)
-            else this.aim.set(-.016-x,.029-y,.019-z)
+            if(j===1)this.aim.set(-.046-x,-.062-y,-.003-z)
+            else if(j===2)this.aim.set(-.027-x,-.060-y,-.029-z)
+            else this.aim.set(.002-x,-.066-y,-.018-z)
           }else{
-            const far=-.025+.010*pressure
-            if(j===1)this.aim.set(.005-x,0,-.024-z)
-            else if(j===2)this.aim.set(far-x,0,-.023-z)
-            else this.aim.set(far-.020-x,0,.003-z)
+            // Approach the tangent from below and curl around the near
+            // face. Each finger meets a different point on the moving leg.
+            const across=cos*x+sin*y-.005
+            const d=Math.max(.001,Math.hypot(across,z))
+            const pad=digit==='little'?.0154:digit==='ring'?.0167:digit==='middle'?.0186:.018
+            const h=Math.min(1,pad/d),k=Math.sqrt(1-h*h)
+            const a=(h*z-k*across)/d
+            this.aim.set(a*cos,a*sin,(-k*z-h*across)/d)
           }
         }else if(tool==='box'){
           // Pass the fingers behind the full rear plate, with the thumb
@@ -62,6 +75,11 @@ export class FingerFit{
             this.aim.set(j===1?.003:j===2?-.028:-.052,this.axis.y,j===1?-.036:-.029)
           }
           this.aim.applyQuaternion(this.intoGrip).sub(this.at)
+        }else if(digit==='thumb'&&(tool==='spring'||tool==='cutter')){
+          // Keep the thumb pad on the wire when the larger tube is absent.
+          if(j===1)this.aim.set(s*.009-x,.019-y,.023-z)
+          else if(j===2)this.aim.set(s*.004-x,.055-y,r+(s>0?.0116:.0094)-z)
+          else this.aim.set(-s*.002-x,.079-y,r+(s>0?.011:.0084)-z)
         }else if(digit==='thumb'){
           // Oppose the pad to the fingers rather than extending it parallel
           // to the handle. Leave space above the trigger lever.
