@@ -94,6 +94,12 @@ export class FreePVC {
     return !!pipe&&!pipe.secured&&this.casts.has(pipe)
   }
   start:End|null=null
+  // A start pin and a warning can coexist. Keep both programs alive across
+  // adjustments instead of retiring the last user of the ring on every click.
+  private markers:T.Mesh<T.RingGeometry,T.MeshBasicMaterial>[]=[]
+  prepareMarker(index=0){
+    return this.markers[index]??=new T.Mesh(new T.RingGeometry(.012,.016,48),new T.MeshBasicMaterial({side:T.DoubleSide,depthWrite:false}))
+  }
   private pin?:T.Mesh
   private warning?:T.Mesh
   private visible=true
@@ -180,13 +186,14 @@ export class FreePVC {
     return this.pipes.flatMap(p=>p===omit?[]:this.legs(p).filter(l=>l.wall===wall&&l.back===back).map(l=>l.path))
   }
   private clearMarkers(){
-    if(this.pin)dispose(this.pin)
-    if(this.warning)dispose(this.warning)
+    this.pin?.removeFromParent()
+    this.warning?.removeFromParent()
     this.pin=this.warning=undefined
     this.start=null
   }
   private ring(wall:Wall,p:XY,back:boolean,color:number){
-    const ring=new T.Mesh(new T.RingGeometry(.012,.016,48),new T.MeshBasicMaterial({color,side:T.DoubleSide,depthWrite:false}))
+    const ring=this.prepareMarker(this.pin?1:0)
+    ring.material.color.setHex(color)
     ring.position.set(p.x,p.y,back?-wall.spec.depth-.021:.034)
     ring.raycast=()=>{}
     ring.visible=this.visible
@@ -506,7 +513,7 @@ export class FreePVC {
     const {wall,back,local}=hit,{width,height}=wall.spec
     if(this.start&&(wall!==this.start.wall||back!==this.start.back))return 'Stay on this wall face · R cancels the start'
     const read=this.reader(wall,back),z=invert(wall,back)
-    if(this.warning){dispose(this.warning);this.warning=undefined}
+    if(this.warning){this.warning.removeFromParent();this.warning=undefined}
     const box=this.endpoint(wall,back,local)
     if(!this.start){
       if(box){

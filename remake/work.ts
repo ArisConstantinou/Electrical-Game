@@ -6,6 +6,7 @@ import { Fit, finishPlaced, install, saddles } from './installation'
 import {bedding} from './mortar'
 import {Film,Throws} from './slurry'
 import {HammerContact} from './contact'
+import {redirectImpact} from './impact'
 import {Fixings} from './fixings'
 import {FreePVC} from './free-pvc'
 import {Distribution,type Cabinet} from './distribution'
@@ -151,6 +152,7 @@ export class Work{
   reset(jobs?:Job[],strokes:Stroke[]=[],removed=0,films?:(number[]|null)[]){
     this.contact=null;this.aimed=-1;this.ordered=this.customSize=false;this.db.restore();this.boxes.restore();this.pvc.restore([],true)
     this.toss=null;this.flick=-1;this.throws.clear();this.throws.contacts=this.world.physics?.frame();this.crewPours.clear();this.beds.clear();this.supports.clear();this.pouring=-1
+    this.forecast=undefined;this.forecastAge=0
     this.cancel();this.repeat=0;this.selected=0;this.removed=removed
     this.jobs=jobs?structuredClone(jobs):this.outlets.map(emptyJob)
     this.art=[]
@@ -348,6 +350,24 @@ export class Work{
     if(wall)this.markings.add(stroke,wall)
   }
   mark(hit:Aim){this.pen.mark(hit,this.spray)}
+  private forecast?:Aim
+  private forecastAge=0
+  private bladeDirection(hit:Aim){
+    if(this.pointed||this.blade<.025)return
+    return v(0,0,-1).applyQuaternion(this.hammer.rotation).transformDirection(this.world.camera.matrixWorld)
+      .transformDirection(hit.wall.root.matrixWorld.clone().invert())
+  }
+  private anticipateStrike(dt:number){
+    this.forecastAge+=dt
+    const contact=this.hammer.strike,previous=this.forecast
+    if(!contact||contact.render||this.forecastAge<.07)return
+    if(previous&&contact.wall===previous.wall&&contact.local.distanceToSquared(previous.local)<.001**2)return
+    this.forecast=contact
+    this.forecastAge=0
+    // Slots 0–2 belong to the crew. Only a settled, actual blade contact
+    // may plan a patch. Live damage and tile-by-tile verification still win.
+    contact.wall.body.prepareStrike(3,contact.local,this.pointed?.014:this.blade*.76,1,this.bladeDirection(contact))
+  }
   cut(hit:Aim,crew=false,crewRadius=.038){
     const {wall,local:p}=hit
     const r=crew?crewRadius:this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
@@ -359,9 +379,13 @@ export class Work{
       d=Math.PI*r*r*clamp(p.z,.004,.03)
       wall.body.flake(p,r,d)
     }else{
-      const direction=!crew&&this.tool==='hammer'&&!this.pointed&&this.blade>=.025?
-        v(0,0,-1).applyQuaternion(this.hammer.rotation).transformDirection(this.world.camera.matrixWorld)
-          .transformDirection(wall.root.matrixWorld.clone().invert()):undefined
+      const hammer=!crew&&this.tool==='hammer'
+      const direction=hammer?this.bladeDirection(hit):undefined
+      if(hammer&&this.forecast){
+        if(this.forecast.wall===wall&&this.forecast.local.distanceToSquared(p)<.002**2)
+          redirectImpact(this.forecast.local,p)
+        this.forecast=undefined
+      }
       d=wall.body.hit(p,r,!crew&&this.tool==='grinder'?.52:1,direction)
       if(!d)return
       if(!hit.back||wall.body.depthAt(p.x,p.y)>.16)this.world.coat.chip(wall.spec.id,p.x,p.y,r)
@@ -385,7 +409,8 @@ export class Work{
   sense(hit:Aim|null,dt=1/60,held=false){
     if(this.tool==='hammer'){
       hit=this.hammer.solve(this.world.camera,this.world.walls,hit,dt,held,this.blade,this.pointed,this.roll,this.tilt,this.world.barrier)
-    }
+      this.anticipateStrike(dt)
+    }else this.forecast=undefined
     this.contact=hit;this.aimed=-1;this.fit=this.opening[this.selected].fraction
     const t=this.tool
     if(t==='box'&&!hit)this.boxes.show(null)

@@ -486,9 +486,7 @@ export class Surface {
   private readonly uv: number[] = []
   private readonly skin: number[] = []
   private readonly core: number[] = []
-  private coreStart = 0
-  private readonly ranges = new Map<number, number[]>()
-  constructor(private readonly wall: Bond) {}
+  constructor(private readonly wall: Bond,readonly ranges=new Map<number,number[]>(),private coreStart=0) {}
 
   private corners = new Map<number, number>()
   private rebuild?: Rebuild

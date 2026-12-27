@@ -173,6 +173,10 @@ class Silhouette{
     mesh.name='Operator · body shadow'
     mesh.raycast=()=>{}
     mesh.castShadow=true
+    // Keep this untextured silhouette independent of the shared WebGL depth
+    // material. Otherwise its first pass can inherit a glove's UV variant
+    // until the first switch between one- and two-handed tools.
+    mesh.customDepthMaterial=new T.MeshDepthMaterial()
     mesh.visible=mesh.frustumCulled=false
     return mesh
   }
@@ -373,5 +377,6 @@ export class PlayerShadow{
     this.mesh.skeleton.dispose()
     this.mesh.geometry.dispose()
     this.mesh.material.dispose()
+    this.mesh.customDepthMaterial?.dispose()
   }
 }

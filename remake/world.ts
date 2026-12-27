@@ -1,6 +1,7 @@
 import {textureLimit,type GameRenderer} from './graphics'
 import * as T from 'three'
 import {Masonry} from './masonry'
+import {wallSeed,type InitialWall} from './wall-sections'
 import {WallRay} from './wall-ray'
 import {Interior} from './interior'
 import {RenderCoat} from './rendercoat'
@@ -65,7 +66,16 @@ export class World{
   targets=new T.Group()
   time=0
   ready!:Promise<unknown>
-  constructor(renderer:GameRenderer){
+  static async open(renderer:GameRenderer,walls:()=>Promise<Map<number,InitialWall>>){
+    const world=new World(renderer)
+    world.beginLoad(world.plan)
+    const ready=await walls()
+    if(import.meta.env.DEV&&location.search.includes('firstUse='))console.info('firstUse '+JSON.stringify({parallelWalls:ready.size,total:world.plan.walls.length}))
+    world.finishLoad(undefined,ready)
+    ready.clear()
+    return world
+  }
+  private constructor(renderer:GameRenderer){
     this.renderer=renderer
     this.renderer.outputColorSpace=T.SRGBColorSpace
     this.renderer.toneMapping=T.ACESFilmicToneMapping
@@ -82,10 +92,12 @@ export class World{
     this.site.solids.push(...this.station.solids)
     this.water=new Water(this.scene)
     this.water.bindGround((x,z)=>this.site.ground(x,z),this.scene.getObjectByName('Cyprus · vineyard foothills'))
-    this.load(this.plan)
-
   }
   load(plan:Plan,damage?:ReturnType<Masonry['serialize']>[],supplies?:SupplySave){
+    this.beginLoad(plan,supplies)
+    this.finishLoad(damage)
+  }
+  private beginLoad(plan:Plan,supplies?:SupplySave){
     this.waterTargets.dispose()
     for(const w of this.walls){w.body.dispose();disposeGroup(w.root)}
     this.plan=structuredClone(plan)
@@ -146,16 +158,19 @@ export class World{
     this.physics=new Physics(this.plan,this.site.solids,(x,z)=>this.site.ground(x,z))
     this.offcuts?.dispose()
     this.offcuts=new Offcuts(this.scene,this.physics.frame(),!!this.dressing)
+  }
+  private finishLoad(damage?:ReturnType<Masonry['serialize']>[],prepared?:Map<number,InitialWall>){
+    const plan=this.plan
     this.crew=new Crew(this.scene,plan,this.site.solids,this.renderer)
     this.crew.setCount(this.crewSize)
     this.walls=this.plan.walls.map((spec,i)=>{
       const root=new T.Group(),objects=new T.Group()
-      const body=new Masonry(spec.width,spec.height,spec.depth,821+spec.id*71,plan.finished&&spec.id===1?existingCut:undefined,damage?.[i])
+      const body=new Masonry(spec.width,spec.height,spec.depth,wallSeed(spec.id),plan.finished&&spec.id===1?existingCut:undefined,damage?.[i],prepared?.get(spec.id))
       body.contacts=this.physics.frame(spec)
       root.position.set(spec.x,0,spec.z)
       root.rotation.y=spec.yaw
       const wet=this.water.bindWall(spec)
-      for(const m of body.materials)wet.attach(m)
+      for(const m of body.materials)wet.attach(m,true)
       // The scratch and finish coats share scanned textures, but each
       // wall has its own uniform. Chipping replaces only their geometry.
       for(const part of this.coat.parts){

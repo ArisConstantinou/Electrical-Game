@@ -47,6 +47,7 @@ export class FreeBoxes{
   private art=new Map<number,Group>()
   private beds=new Map<number,Bed>()
   private outline=new BoxPreview()
+  prepareOutline(){return this.outline.prepare()}
   feedback=''
   fraction=0
   over?:Box

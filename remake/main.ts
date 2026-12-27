@@ -1,5 +1,7 @@
 import {createRenderer,firstFrame,graphicsInfo,isGPU,usingWebGPU,webglURL} from './graphics'
 import {duringStartup,fileProgress,showStage,StartupTimeout} from './startup'
+import {prepareCase,prepareView} from './first-frame'
+import {prepareWalls} from './impact'
 import './style.css'
 import './home.css'
 import './dock.css'
@@ -53,17 +55,21 @@ async function main(){
   el('load').hidden=el('retryLoad').hidden=true
   document.documentElement.removeAttribute('data-boot')
   let progress=0
+  const bench=import.meta.env.DEV&&location.search.includes('inspect=1')&&location.search.includes('firstUse=')?await import('./first-use-bench'):null
   const stage=(label:string,value:number)=>{
+    bench?.record(label)
     progress=value
     set('launchLabel',label)
     set('loadRatio',value+'%')
     el('begin').style.setProperty('--progress',value+'%')
   }
   stage('Starting 3D',3)
+  const walls=prepareWalls(import.meta.env.DEV&&location.search.includes('serialWalls=1')?[]:initialPlan.walls)
   await showStage()
   const [renderer]=await duringStartup(Promise.all([createRenderer(el('view') as HTMLCanvasElement),prepareSupplies()]),'site',30000)
+  bench?.inspectRenderer(renderer)
   stage('Building site',10)
-  await showStage()
+  await Promise.all([showStage(),walls.started])
   T.DefaultLoadingManager.onProgress=(url,loaded,total)=>{
     beforeProgress?.(url,loaded,total)
     stage('Loading site',fileProgress(progress,loaded,total))
@@ -84,7 +90,7 @@ async function main(){
       set('loadText','The WebGPU device disconnected.')
     }
   }
-  const world=new World(renderer)
+  const world=await World.open(renderer,walls.collect)
   const preview=new URLSearchParams(location.search).get('pipe-poses')
   if(import.meta.env.DEV&&preview){
     const {comparePipes}=await import('./pipe-preview')
@@ -128,7 +134,6 @@ async function main(){
   clipboard.sound(sound.enabled)
   const resumeFromMenu=(e:Event)=>play(e instanceof MouseEvent||e instanceof KeyboardEvent?e:undefined)
   const toolCase=new ToolCase(el('toolCase'),world,{
-    isHome:()=>mode==='home',
     equip:(id,e)=>{equip(id);resumeFromMenu(e)},
     close:resumeFromMenu,
     clipboard:details
@@ -292,7 +297,7 @@ async function main(){
     el('crewOrders').setAttribute('aria-expanded',String(mode==='details'||mode==='assign'||planner.active))
     el('openSettings').setAttribute('aria-expanded',String(settingsOpen()&&shift!=='home'))
     const canvas=world.renderer.domElement
-    if(canvas.clientWidth!==world.renderer.getSize(viewSize).x||canvas.clientHeight!==viewSize.y)world.resize()
+    if(mode!=='home'&&(canvas.clientWidth!==world.renderer.getSize(viewSize).x||canvas.clientHeight!==viewSize.y))world.resize()
     if(expanded&&!updating())world.draw()
   }
   const viewSize=new T.Vector2()
@@ -398,7 +403,6 @@ async function main(){
   }
   function home(){
     change('home')
-    toolCase.prepare()
     el('resume').hidden=!saves.has(!!world.plan.finished)
     set('taskTitle',world.plan.finished?'Inspect the finished utility room.':'Install the wall boxes and conduit.')
     refreshProjects()
@@ -1056,24 +1060,33 @@ async function main(){
     if(mode==='benchmark'&&e.code==='Escape')home()
   })
   const frames:number[]=[]
-  await duringStartup(world.ready,'site',90000)
+  const kitReady=prepareCase(world,toolCase)
+  await Promise.all([duringStartup(world.ready,'site',90000),duringStartup(kitReady,'frame',20000)])
   T.DefaultLoadingManager.onProgress=beforeProgress
   if(lost)return
   stage('Preparing 3D',80)
   await showStage()
-  // Submit only the real starting pose. Do not force every off-camera mesh,
-  // wet reflection, inventory thumbnail and alternate pose through the GPU.
+  // The desk image covers the canvas. Measure the real dock synchronously
+  // under it so Start can keep the multisample, color and depth allocations.
+  const app=el('app'),dock=el('hud')
+  try{
+    app.classList.add('onsite')
+    dock.hidden=false
+    world.resize()
+  }finally{
+    dock.hidden=true
+    app.classList.remove('onsite')
+  }
+  // Stage the actual held tools and reflection, then present a clean first
+  // frame with the hammer. Stage the case in its own lighting and camera.
   equip('hammer')
   world.view()
   world.rig.update(0,{tool:'hammer',contactPose:work.hammer,distance:Infinity,moving:0,crouch:0,
     grounded:true,use:false,pulse:0,charge:0,time:0,roll:0,tilt:0})
-  if(isGPU(renderer)){
-    // Leave the browser responsive while the driver compiles the shaders.
-    // Use the player's actual frustum and keep the offscreen passes lazy.
-    world.scene.updateMatrixWorld()
-    await duringStartup(renderer.compileAsync(world.scene,world.camera),'frame',20000)
-    if(lost)return
-  }
+  const pending=prepareView(world,work)
+  stage('Lighting',88)
+  await duringStartup(pending,'frame',20000)
+  if(lost)return
   stage('First view',92)
   await showStage()
   world.render(0)
@@ -1087,20 +1100,10 @@ async function main(){
   el('load').hidden=true
   performance.mark('site-ready')
 
-  const plan=world.plan
-  async function warmWater(){
-    if(mode!=='home'||entered||lost||document.hidden||plan!==world.plan)return
-    try{
-      const job=world.water.warmNext(renderer,world.scene,world.camera)
-      if(!job)return
-      await job
-      requestIdleCallback(warmWater)
-    }catch(error){console.warn('Water will load on demand.',error)}
-  }
-  if(typeof requestIdleCallback==='function')requestIdleCallback(warmWater)
   const state=()=>({mode,loosePVC:world.offcuts.state(),paused:readingClipboard()&&shift==='paused',siteTime:world.time,workDates:schedule.save(),roomPlan:sheet.state(),observe,ladder:ladder.save(),ladderPhase:ladder.phase,ladderAngle:ladder.degrees,ladderBlocked:ladder.blocked,mouseLocked:input.locked,apprentices:orders.status().map(s=>({...s,name:apprenticeNames[s.id],commands:orders.commands(s.id)})),bentStock:orders.bentStock,orderPanel:planner.active,owners:orders.owners,sprayMode:work.sprayMode,autoSpray:orders.autoSpray,sprayPending:orders.pendingSpray,sprayJobs:orders.sprayJobs.map(({id,owner,wall,back,cursor,points,ends,stamp,pipeId})=>({id,owner,wall,back,cursor,total:points.length/2,ends,stamp,pipeId})),carrying:world.supplies?.held?.name,supplies:world.supplies?.save(),controlsHidden:hideDock,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,distribution:work.db.save(),freeBoxes:work.boxes.save(),boxGang:work.boxGang,pvcMode:work.pvc.mode,freePVC:work.pvc.pipes.map(p=>({id:p.id,floor:!!p.floor,crew:p.crew,secured:p.secured,links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:world.station.save(),wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,...graphicsInfo(world.renderer),waterBackend:world.water.waterBackend,waterSteps:world.water.waterSteps,frames:frames.slice(-60)}})
   Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
   if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,ladder,input,step,load,sound,clipboard,toolCase,schedule,state}})
+  if(bench)void bench.sample(world,work,input,orders).catch(e=>console.error('firstUse error',String(e)))
   function loop(){
     frameId=0
     if(lost||!updating()||suspended||document.hidden)return

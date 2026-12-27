@@ -2,6 +2,12 @@
 <html lang="en" data-boot><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#131b1c"><title>Wire the House · Hillside</title><link rel="icon" href="data:,">
+<!-- Start site transfers while the engine module downloads. GLTFLoader uses
+     same-origin fetch. TextureLoader uses anonymous image requests. -->
+<link rel="preload" href="/Electrical-Game/assets/worker/worker.glb" as="fetch" crossorigin>
+<link rel="preload" href="/Electrical-Game/assets/worker/worker-apprentice-lod.glb" as="fetch" crossorigin>
+<link rel="preload" href="/Electrical-Game/assets/vegetation/courtyard-tree/courtyard-tree-optimized.glb" as="fetch" crossorigin>
+<link rel="preload" href="/Electrical-Game/assets/masonry/human-laid-brick-face-atlas-v3.png" as="image" crossorigin>
 <style>
   html[data-boot]{background:#122123;color:#f9f7ee;font:16px/1.5 "Segoe UI",sans-serif}
   html[data-boot] #app>:not(#load){display:none!important}

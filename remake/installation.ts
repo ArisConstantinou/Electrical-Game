@@ -327,6 +327,7 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=fa
 // another GPU image or invalidates the tools still held by the player.
 export function finishPlaced(group:T.Group,world:World){
   finishTool(group,'pvc',world.rig?.group??world.scene)
+  world.waterTargets?.prepareObject(group)
 }
 
 export function loosePipe(path: T.Vector3[], back: boolean, floor=false, wall?:Wall): T.Group {

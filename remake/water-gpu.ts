@@ -41,10 +41,22 @@ fn wetBrick(p:vec3f,halfDepth:f32,sampleWet:vec4f,rough:f32)->vec4f{
   return vec4f(mix(vec3f(1.),vec3f(.4,.35,.32),damp),mix(mix(rough,.64,damp),.16+.12*pore,gloss));
 }
 ${relief}`)
-export function wetWall(source:T.Material,scale:T.Vector3,map:T.DataTexture){
+const wallFilm=new WeakMap<T.Material,{map:T.DataTexture,scale:T.Vector3}>()
+export function wetWall(source:T.Material,scale:T.Vector3,map:T.DataTexture,brick=false){
+  const size=uniform(scale)
+  const film=texture(map,positionLocal.xy.mul(size.xy).add(vec2(.5,0)))
+  if(brick){
+    wallFilm.set(source,{scale,map})
+    // TextureNode.setup decides its own update mode. Set both values from
+    // the same per-draw scale callback, before the texture binding is read.
+    size.onObjectUpdate(({material})=>{
+      const state=material&&wallFilm.get(material)
+      film.value=state?.map??map
+      return state?.scale??scale
+    })
+    Object.assign(source,{_wallScale:size})
+  }
   coatings.set(source,mat=>{
-    const size=uniform(scale)
-    const film=texture(map,positionLocal.xy.mul(size.xy).add(vec2(.5,0)))
     coat(mat,masonry(positionLocal,size.z,film,roughness(mat)) as Node<'vec4'>)
   })
 }
@@ -64,7 +76,27 @@ export function wetSoil(source:T.Material,map:T.DataTexture,size:number){
   return ()=>{coatings.delete(source)}
 }
 
-const spot=wgslFn<[Node,Node,Node]>(`
+// One program per dry/wet surface. Five vec4x4 blocks hold ten contact
+// centres and ten normals. Three refreshes these uniforms per object,
+// including the reflection, so shared clothes and instanced props stay local.
+const dryFilm=new T.Matrix4().multiplyScalar(0)
+const activeFilms=new WeakMap<T.Object3D,T.Matrix4[]>()
+export function bindWetSpots(mesh:T.Object3D,film?:T.Matrix4[]){
+  if(film)activeFilms.set(mesh,film)
+  else activeFilms.delete(mesh)
+}
+const film=wgslFn<[Node,Node,Node,Node,Node,Node,Node]>(`
+fn wetList(p:vec3f,rough:f32,a:mat4x4f,b:mat4x4f,c:mat4x4f,d:mat4x4f,e:mat4x4f)->vec4f{
+  if(a[0].w<=0.){return vec4f(1.,1.,1.,rough);}
+  var wet=0.;
+  let blocks=array<mat4x4f,5>(a,b,c,d,e);
+  for(var i=0;i<10;i++){
+    let centre=blocks[i/4][i%4];
+    if(centre.w<=0.){break;}
+    wet=max(wet,wetSpot(p,centre,blocks[(i+10)/4][(i+10)%4]));
+  }
+  return vec4f(mix(vec3f(1.),vec3f(.43,.50,.56),wet),mix(rough,min(rough,.19),wet));
+}
 fn wetSpot(p:vec3f,centre:vec4f,n:vec4f)->f32{
   let d=p-centre.xyz;
   if(centre.w<=0.||dot(d,d)>.27){return 0.;}
@@ -79,34 +111,17 @@ fn wetSpot(p:vec3f,centre:vec4f,n:vec4f)->f32{
   trail*=smoothstep(0.,.06,fall)*(1.-smoothstep(n.w,n.w+.055,fall));
   return coat*max(drop,trail)*smoothstep(0.,.38,centre.w);
 }`)
-const finish=wgslFn<[Node,Node]>(`
-fn wetFinish(wet:f32,rough:f32)->vec4f{
-  return vec4f(mix(vec3f(1.),vec3f(.43,.50,.56),wet),mix(rough,min(rough,.19),wet));
-}`)
-type Film={centres:Float32Array,directions:Float32Array}
-const activeFilms=new WeakMap<T.Object3D,Film>()
-export function bindWetSkin(mesh:T.Object3D,film?:Film){
-  if(film)activeFilms.set(mesh,film)
-  else activeFilms.delete(mesh)
-}
-export function wetSpots(source:T.Material,centres:Float32Array,directions:Float32Array,sharedSkin=false){
-  const patch=(data:Float32Array,i:number)=>{
-    const node=uniform(new T.Vector4())
-    if(sharedSkin){
-      const field=data===centres?'centres':'directions'
-      return node.onObjectUpdate(frame=>{
-        const film=frame.object&&activeFilms.get(frame.object)
-        return film?node.value.fromArray(film[field],4*i):node.value.set(0,0,0,0)
-      })
-    }
-    return node.onRenderUpdate(()=>node.value.fromArray(data,4*i))
-  }
+export function wetSpots(source:T.Material){
+  if(coatings.has(source))return
+  const block=(i:number)=>uniform(dryFilm).onObjectUpdate(frame=>{
+    return frame.object&&activeFilms.get(frame.object)?.[i]||dryFilm
+  })
+  // r185's node observer checks the original material, before conversion.
+  // Expose the live uniform there so stationary objects also pick up changes.
+  const first=block(0)
+  Object.assign(source,{_wetFilm:first})
   coatings.set(source,mat=>{
-    let wet=spot(positionWorld,patch(centres,0),patch(directions,0)) as Node<'float'>
-    for(let i=1;i<centres.length/4;i++){
-      wet=wet.max(spot(positionWorld,patch(centres,i),patch(directions,i)) as Node<'float'>)
-    }
-    coat(mat,finish(wet,roughness(mat)) as Node<'vec4'>)
+    coat(mat,film(positionWorld,roughness(mat),first,block(1),block(2),block(3),block(4)) as Node<'vec4'>)
   })
 }
 

@@ -38,15 +38,22 @@ export class PipeMotion{
     this.bend=0
   }
 
-  mount(id:string,tool:WorkingTool){
-    this.reset()
-    this.choice=preferredGrip(id)
+  // The cut halves, deformable stock and exposed end windings are created
+  // once, before the loader submits their textures and vertex buffers.
+  prepare(id:string,tool:WorkingTool){
     if(id==='spring')this.form??=makePipeBend(tool)
-    if(id==='cutter'){
-      tool.right.q.setFromEuler(new Euler(0,-1.62,.025,'YXZ'))
-      this.cut??=makePipeCut(tool)
+    if(id==='cutter'&&!this.cut){
+      this.cut=makePipeCut(tool)
+      this.cut(-1)
       this.tip=tool.root.getObjectByName('PVC-U · offcut') as Mesh
     }
+  }
+
+  mount(id:string,tool:WorkingTool){
+    this.prepare(id,tool)
+    this.reset()
+    this.choice=preferredGrip(id)
+    if(id==='cutter')tool.right.q.setFromEuler(new Euler(0,-1.62,.025,'YXZ'))
   }
 
   // Resolve the grip and wall clearance before transferring the cut end.

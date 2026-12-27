@@ -11,7 +11,7 @@ import {PipeMotion} from './pipe-motion'
 import {ToolClearance} from './tool-clearance'
 import {GloveHull} from './glove-hull'
 import {fitWorkwear} from './workwear'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import {workerModel} from './worker-model'
 import holds from '../src/player/hammerGripPoses.json'
 import { buildTool, type Grip, type ToolInput, type WorkingTool } from './tools'
 
@@ -376,7 +376,7 @@ export class WorkerRig {
     this.group.name='Working arms and tools'
     this.free.name='Resting hand'
     camera.add(this.group)
-    this.ready=new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/worker/worker.glb').then(({scene})=>{
+    this.ready=workerModel('worker.glb').then(({scene})=>{
       if(this.dead){release(scene);return}
       this.skin=scene
       this.bodyShadow=new PlayerShadow(scene)
@@ -479,16 +479,23 @@ export class WorkerRig {
     return tool
   }
 
+  prepareHeld(id:string){
+    if(id!=='spring'&&id!=='cutter')return this.prepareTool(id)
+    // The toolbox shows bare tools. Keep their in-hand stock separate.
+    const key='in-hand/'+id
+    let tool=this.models.get(key)
+    if(!tool){
+      tool=buildTool(id,true,this.group)
+      this.pipeMotion.prepare(id,tool)
+      this.models.set(key,tool)
+    }
+    return tool
+  }
+
   private equip(id:string) {
     if(this.current) this.current.root.removeFromParent()
-    if(id==='spring'||id==='cutter'){
-      // The toolbox displays the bare tools; held stock belongs only
-      // to the first person model, even if the case opens mid-stroke.
-      const key='in-hand/'+id
-      this.current=this.models.get(key)??buildTool(id,true,this.group)
-      this.models.set(key,this.current)
-      this.pipeMotion.mount(id,this.current)
-    }else this.current=this.prepareTool(id)
+    this.current=this.prepareHeld(id)
+    if(id==='spring'||id==='cutter')this.pipeMotion.mount(id,this.current)
     this.group.add(this.current.root)
     this.active=id
     this.pressure=0

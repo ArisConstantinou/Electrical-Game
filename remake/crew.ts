@@ -1,6 +1,6 @@
 import type {GameRenderer} from './graphics'
 import * as T from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import {workerModel} from './worker-model'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { clamp, solidLocal, toLocal, type Plan, type Solid } from './plan'
 import { fitUniform } from './uniform'
@@ -543,7 +543,7 @@ export class Crew {
     this.floor=new CrewPath(plan,solids)
     this.space.bindPlan(plan)
     if(renderer)this.identity=new CrewIdentity(renderer)
-    this.ready=new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'assets/worker/worker-apprentice-lod.glb').then(({scene})=>{
+    this.ready=workerModel('worker-apprentice-lod.glb').then(({scene})=>{
       if(this.disposed){freeSkin(scene);release(scene);return}
       this.source=scene
       fitPPE(scene)

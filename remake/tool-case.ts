@@ -12,7 +12,6 @@ type Actions={
   equip:(id:string,e:Event)=>void
   close:(e:Event)=>void
   clipboard:(e:Event)=>void
-  isHome?:()=>boolean
 }
 type ToolView={small:T.Group,large:T.Group,extent:T.Vector3,angle:T.Quaternion,orbit:T.Quaternion}
 type Slot={x:number,y:number,width:number,height:number}
@@ -127,8 +126,6 @@ export class ToolCase {
   private plate=new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial({transparent:true,depthWrite:false,depthTest:false}))
   private atlas?:T.WebGLRenderTarget
   private cached=false
-  private idle=false
-  private warmed=false
   private current=0
   private inspecting=false
   private elapsed=0
@@ -203,36 +200,24 @@ export class ToolCase {
     window.addEventListener('blur',()=>this.view.cancel())
     const observer=new ResizeObserver(()=>{this.measure=true})
     observer.observe(root);observer.observe(this.rail);observer.observe(root.querySelector('.tc-actions')!)
-    world.renderer.domElement.addEventListener('webglcontextrestored',()=>{this.cached=this.warmed=false})
+    world.renderer.domElement.addEventListener('webglcontextrestored',()=>{this.cached=false})
   }
-  // Leave the entire case off the startup path. The current tool can be
-  // selected immediately even if the remaining previews have not been built.
+  // A player can open the case on the first frame. Make the display copies
+  // while scene assets are loading. Never equip them on the actual rig.
   prepare(){
-    if(this.idle||!this.actions.isHome?.()||this.warmed)return
-    this.idle=true
-    const step=()=>{
-      this.idle=false
-      if(!this.actions.isHome?.())return
-      if(this.preview.size===tools.length){
-        this.warmed=true
-        try{this.prime()}catch(error){this.warmed=false;console.warn('Tool previews will load on demand.',error)}
-        return
-      }
-      this.next()
-      this.prepare()
-    }
-    if(typeof requestIdleCallback==='function')requestIdleCallback(step,{timeout:1000})
-    else window.setTimeout(step,100)
+    if(!this.kit)this.next()
+    for(let i=0;i<tools.length;i++)if(!this.preview.has(i))this.load(i)
   }
   // A shader compile alone leaves the first upload of the textures and
   // vertex buffers to Q. Bind them only while the menu covers the canvas.
-  private prime(){
+  prime(){
     if(!this.kit)return
     const {renderer}=this.world,viewport=renderer.getViewport(new T.Vector4())
     const clear=renderer.autoClear
     this.scene.environment=this.strip.environment=this.world.scene.environment
     try{
       renderer.autoClear=false
+      for(const v of this.preview.values())v.large.visible=true
       // Prepare both the linear tray pass and the final screen material.
       // The first real layout will replace this tiny atlas at display scale.
       this.bake(renderer,1,1)
@@ -240,7 +225,9 @@ export class ToolCase {
       renderer.setViewport(0,0,1,1)
       renderer.render(this.scene,this.camera)
       renderer.render(this.strip,this.camera)
+      renderer.render(this.plate,this.camera)
     }finally{
+      for(const [i,v] of this.preview)v.large.visible=i===this.current
       this.plate.visible=this.cached=false
       renderer.setViewport(viewport)
       renderer.autoClear=clear

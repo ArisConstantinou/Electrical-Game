@@ -160,12 +160,12 @@ export class WallMoisture {
     this.size=new Vector3(1/wall.width,1/wall.height,-.5*wall.depth)
   }
 
-  attach(material:MeshStandardMaterial){
-    wetWall(material,this.size,this.map.value)
+  attach(material:MeshStandardMaterial,brick=false){
+    if(usingWebGPU())wetWall(material,this.size,this.map.value,brick)
     const compile=material.onBeforeCompile,key=material.customProgramCacheKey()
-    // Native builder states cache their texture and offset nodes by
-    // material program key. Never sample another wall's moisture atlas.
-    const wetKey=key+'-wet-masonry'+(usingWebGPU()?this.map.value.id:'')
+    // Brick and joint draws bind their own atlas, scale and grain. Other
+    // finishes retain their wall-specific colour and texture nodes.
+    const wetKey=key+'-wet-masonry'+(usingWebGPU()&&!brick?this.map.value.id:'')
     material.customProgramCacheKey=()=>wetKey
     material.onBeforeCompile=(shader,renderer)=>{
       compile.call(material,shader,renderer)

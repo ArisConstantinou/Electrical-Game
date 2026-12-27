@@ -2,8 +2,7 @@ import * as T from 'three'
 import {WetRay,type Contact} from './wet-ray'
 import type {WaterImpact} from './water'
 import type {Wall} from './world'
-import {wetSpots,bindWetSkin} from './water-gpu'
-import {finishes} from './surface'
+import {wetSpots,bindWetSpots} from './water-gpu'
 import {usingWebGPU} from './graphics'
 
 const V=T.Vector3,patches=10
@@ -11,7 +10,8 @@ type Drip=(p:T.Vector3,ml:number)=>void
 
 // Floor pools and masonry use their own conservation grids. Only coat actual
 // objects here. Keep helpers, visual effects and the camera rig transparent.
-const skip=new Set(['Finished slab · top','Screed · hairlines','Cyprus · vineyard foothills',
+// Spray dabs mark the substrate and must not intercept the stream.
+const skip=new Set(['Spray · wall markings','Finished slab · top','Screed · hairlines','Cyprus · vineyard foothills',
   'Shallow runoff on screed','Mixer · spilled sand and dry mortar','Pressurised hose stream','Impact spray and falling drops'])
 const solid=(m:T.Material)=>m.visible&&m.colorWrite&&m.depthTest&&m.depthWrite&&!(m instanceof T.ShaderMaterial)
 
@@ -43,52 +43,23 @@ class Patch{
   }
 }
 
-// The GPU program belongs to the garment material. The wet locations
-// belong to the individual wearing it, even in a nested mirror render.
-const skinFilms=new WeakMap<T.Material,T.Material>()
-class WetFinish{
-  private readonly spots:Patch[]=[]
-  private readonly centres=new Float32Array(patches*4)
-  private readonly directions=new Float32Array(patches*4)
-  private readonly matrix=new T.Matrix4()
-  private readonly normals=new T.Matrix3()
-  private readonly drop=new V()
-  private readonly tri=new T.Triangle()
-  private readonly original:T.Material|T.Material[]
-  private readonly film:T.Material|T.Material[]
-  private readonly sharedSkin:boolean
-  constructor(readonly mesh:T.Mesh){
-    this.original=mesh.material
-    this.sharedSkin=usingWebGPU()&&mesh instanceof T.SkinnedMesh&&!Array.isArray(this.original)
-    if(this.sharedSkin)bindWetSkin(mesh,{centres:this.centres,directions:this.directions})
-    this.film=Array.isArray(this.original)?this.original.map(m=>this.finish(m)):this.finish(this.original)
-    mesh.material=this.film
-  }
-
-  private finish(source:T.Material){
-    const shared=this.sharedSkin&&skinFilms.get(source)
-    if(shared)return shared
-    const mat=source.clone()
-    // The dry material can be shared by the whole crew. Its custom
-    // vertex attributes are still used by this one worker's wet finish.
-    const finish=finishes.get(source)
-    if(finish)finishes.set(mat,finish)
-    wetSpots(mat,this.centres,this.directions,this.sharedSkin)
-    if(this.sharedSkin){
-      skinFilms.set(source,mat)
-      const dispose=()=>{
-        source.removeEventListener('dispose',dispose)
-        skinFilms.delete(source)
-        mat.dispose()
-      }
-      source.addEventListener('dispose',dispose)
-    }
-    const base=source.customProgramCacheKey()+(usingWebGPU()?'|'+mat.uuid:'')
-    mat.customProgramCacheKey=()=>base+'|hose-film-1'
-    mat.onBeforeCompile=(s,renderer)=>{
-      source.onBeforeCompile(s,renderer)
-      s.uniforms.hoseCentres={value:this.centres}
-      s.uniforms.hoseNormals={value:this.directions}
+// The wet layer is part of the initial surface program. It is neutral
+// until the first contact. The two float arrays are per mesh, never shared
+// between workers or adjacent props made of the same material.
+const prepared=new WeakSet<T.Material>()
+const empty=new Float32Array(patches*4)
+function prepareSurface(source:T.Material){
+  if(prepared.has(source)||!solid(source))return
+  prepared.add(source)
+  const key=source.customProgramCacheKey()+'|hose-film-2'
+  source.customProgramCacheKey=()=>key
+  if(usingWebGPU())wetSpots(source)
+  else{
+    const compile=source.onBeforeCompile
+    source.onBeforeCompile=function(s,renderer){
+      compile.call(this,s,renderer)
+      s.uniforms.hoseCentres={value:empty}
+      s.uniforms.hoseNormals={value:empty}
       s.vertexShader='varying vec3 hoseWorld;\n'+s.vertexShader.replace('#include <project_vertex>',`
         #include <project_vertex>
         hoseWorld = cameraPosition + mvPosition.xyz * mat3(viewMatrix);
@@ -128,6 +99,47 @@ class WetFinish{
         roughnessFactor=mix(roughnessFactor,min(roughnessFactor,.19),hoseWet);
         #include <lights_physical_fragment>
       `)
+    }
+  }
+  source.needsUpdate=true
+}
+
+class WetFinish{
+  private readonly spots:Patch[]=[]
+  private readonly data=new Float32Array(patches*8)
+  private readonly centres=this.data.subarray(0,patches*4)
+  private readonly directions=this.data.subarray(patches*4)
+  private readonly matrix=new T.Matrix4()
+  private readonly normals=new T.Matrix3()
+  private readonly drop=new V()
+  private readonly tri=new T.Triangle()
+  private readonly original:T.Material|T.Material[]
+  private readonly film:T.Material|T.Material[]
+  private readonly blocks?:T.Matrix4[]
+  constructor(readonly mesh:T.Mesh){
+    this.original=mesh.material
+    if(Array.isArray(this.original))this.original.forEach(prepareSurface)
+    else prepareSurface(this.original)
+    if(usingWebGPU()){
+      this.film=this.original
+      this.blocks=Array.from({length:5},()=>new T.Matrix4().multiplyScalar(0))
+      bindWetSpots(mesh,this.blocks)
+    }else{
+      this.film=Array.isArray(this.original)?this.original.map(m=>this.finish(m)):this.finish(this.original)
+      mesh.material=this.film
+    }
+  }
+
+  private finish(source:T.Material){
+    // Separate uniform values on WebGL, with the exact dry program key.
+    const mat=source.clone()
+    mat.customProgramCacheKey=source.customProgramCacheKey
+    mat.onBeforeCompile=(s,renderer)=>{
+      source.onBeforeCompile.call(mat,s,renderer)
+      if(s.uniforms.hoseCentres){
+        s.uniforms.hoseCentres.value=this.centres
+        s.uniforms.hoseNormals.value=this.directions
+      }
     }
     return mat
   }
@@ -187,13 +199,14 @@ class WetFinish{
         drip(this.drop,ml)
       }
     }
+    if(this.blocks)for(let i=0;i<this.blocks.length;i++)this.blocks[i].fromArray(this.data,i*16)
     this.spots.length=count
     return count>0
   }
 
   dispose(){
     if(this.mesh.material===this.film)this.mesh.material=this.original
-    if(this.sharedSkin){bindWetSkin(this.mesh);return}
+    if(this.blocks){bindWetSpots(this.mesh);return}
     if(Array.isArray(this.film))this.film.forEach(m=>m.dispose())
     else this.film.dispose()
   }
@@ -215,13 +228,20 @@ export class WaterTargets{
 
   prepare(fixed:readonly T.Object3D[]=[]){
     this.ray.setFixed(fixed)
-    for(const root of this.scene.children){
-      if(root===this.camera)continue
-      root.traverseVisible(o=>{if(o instanceof T.SkinnedMesh)this.ray.prepare(o)})
-    }
+    this.prepareObject(this.scene)
   }
 
-
+  // Installed objects can be added after initial site preparation. Prepare
+  // their dry/wet program at placement, before the first rendered frame.
+  prepareObject(o:T.Object3D){
+    if(!o.visible||o===this.camera||this.excluded.has(o)||skip.has(o.name))return
+    if(o instanceof T.SkinnedMesh)this.ray.prepare(o)
+    if(o instanceof T.Mesh){
+      if(Array.isArray(o.material))o.material.forEach(prepareSurface)
+      else prepareSurface(o.material)
+    }
+    for(const child of o.children)this.prepareObject(child)
+  }
 
   private visit(o:T.Object3D,ray:T.Ray){
     if(!o.visible||o===this.camera||this.excluded.has(o)||skip.has(o.name))return

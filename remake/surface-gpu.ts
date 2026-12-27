@@ -186,7 +186,11 @@ export function decorateSurface(source:Material,mat:NodeMaterial){
   const m=mat as MeshStandardNodeMaterial
   switch(f.kind){
     case 'clay':{
-      const p=positionGeometry.xy,at=p.add(uniform(f.offset))
+      const grain=uniform(f.offset).onObjectUpdate(({material})=>{
+        const finish=material&&finishes.get(material)
+        return finish?.kind==='clay'?finish.offset:f.offset
+      })
+      const p=positionGeometry.xy,at=p.add(grain)
       const grit=texture(f.aggregate,vec2(dot(at,vec2(3.43,2.62)),dot(at,vec2(-2.62,3.43)))).g
       const patch=texture(f.aggregate,at.mul(vec2(.68,.94))).g
       const drag=texture(f.aggregate,at.mul(vec2(1.65,3.9))).g

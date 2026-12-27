@@ -68,6 +68,8 @@ export function powerToolCases(){
 // Preserve independent starts, stereo placement and braking for simultaneous users.
 export async function motorCases(){
   const {MotorSound}=await import('../remake/motor-sound')
+  const {motors}=await import('../remake/motor-recordings')
+  let bankBytes:Buffer|undefined
   const sources:Source[]=[]
   class Param{
     value=0
@@ -96,6 +98,7 @@ export async function motorCases(){
     currentTime:10,destination:new Link(),
     async decodeAudioData(bytes:ArrayBuffer){
       assert.ok(bytes.byteLength>10000)
+      bankBytes??=Buffer.from(bytes)
       const pcm=new Float32Array(48000*13)
       return {sampleRate:48000,length:pcm.length,numberOfChannels:1,getChannelData:()=>pcm}
     },
@@ -108,6 +111,7 @@ export async function motorCases(){
   const workers={hammerSource:(i:number)=>({x:i-1,z:-1})}
   assert.equal(motor.update('grinder',listener,workers),false)
   await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(bankBytes?.equals(Buffer.from(motors,'base64')),'All motor audio bytes must match the source')
   assert.ok(motor.update('grinder',listener,workers))
   assert.equal(sources.length,4)
   assert.ok(pans[1].value<0&&pans[2].value===0&&pans[3].value>0)

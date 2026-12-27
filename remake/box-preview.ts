@@ -118,6 +118,16 @@ function makeOutline() {
 export class BoxPreview {
   private mesh?: ReturnType<typeof makeOutline>
 
+  prepare() {
+    if (!this.mesh) {
+      const mesh = this.mesh = makeOutline()
+      // World.load disposes any children still attached to the outgoing wall.
+      // Release that tree without editing its child list during traversal.
+      mesh.material.addEventListener('dispose',()=>{ if (this.mesh===mesh) this.mesh=undefined })
+    }
+    return this.mesh
+  }
+
   // hit.local.xy is already projected to the wall mouth by the aiming code.
   // Obstructions use the same wall-local coordinates on either face.
   update(hit:Aim|null,gang:1|2,ok:boolean,problem?:{x:number,y:number}):void {
@@ -125,13 +135,7 @@ export class BoxPreview {
       this.mesh?.removeFromParent()
       return
     }
-    if (!this.mesh) {
-      const mesh = this.mesh = makeOutline()
-      // World.load disposes any children still attached to the outgoing wall.
-      // Release that tree without editing its child list during traversal.
-      mesh.material.addEventListener('dispose',()=>{ if (this.mesh===mesh) this.mesh=undefined })
-    }
-    const mesh = this.mesh, uniforms = mesh.material.uniforms
+    const mesh = this.prepare(), uniforms = mesh.material.uniforms
     const {wall,local,back} = hit
     if (mesh.parent !== wall.root) wall.root.add(mesh)
     const half = gang===2 ? 72 : 37

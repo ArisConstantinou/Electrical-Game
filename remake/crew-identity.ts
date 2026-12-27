@@ -7,6 +7,8 @@ export const apprenticeNames=['Mike','Alex','Leo'] as const
 const helmets=[0xffb413,0xe9efe9,0xf3631e],lenses=[0x304450,0x184548,0x413837]
 const skin:[number,number,number][]=[[1,.985,.965],[.71,.66,.63],[1.08,1.025,.98]]
 const stubble=[.31,.04,.68]
+// At most three PNG URLs live for the lifetime of this document. All sites
+// and saved shifts reuse the same portraits.
 const photos:string[]=[]
 const {abs}=Math
 const {smoothstep}=T.MathUtils
@@ -50,11 +52,11 @@ export class CrewIdentity {
   // The three headshots are rendered once, during loading. No live cameras
   // or extra render loops are needed while the order panel is open.
   async prepare(source:T.Object3D,active:()=>boolean){
-    if(photos.length===apprenticeNames.length)return
+    if(apprenticeNames.every((_,i)=>photos[i]))return
     const r=this.renderer,size=isGPU(r)?256:224,scene=new T.Scene()
     const canvas=document.createElement('canvas')
     canvas.width=canvas.height=size
-    const ctx=canvas.getContext('2d')
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})
     if(!ctx)return
     const camera=new T.PerspectiveCamera(29,1,.05,4)
     camera.position.set(0,1.645,-1.075)
@@ -72,7 +74,27 @@ export class CrewIdentity {
     scene.add(key,key.target,rim,new T.HemisphereLight(0xe4f4ff,0xffd0a6,1.45))
     const target=new T.WebGLRenderTarget(size,size,{samples:4,colorSpace:T.SRGBColorSpace})
     const previous=r.getRenderTarget(),clear=r.getClearColor(new T.Color()),alpha=r.getClearAlpha()
-    const pixels=new Uint8Array(size*size*4),image=ctx.createImageData(size,size)
+    const image=ctx.createImageData(size,size)
+    // Read each frame into its own buffer before drawing the next head.
+    // No continuation may change the live camera target or clear colour.
+    const transfers:Promise<void>[]=[]
+    const encode=async(id:number,read:Promise<ArrayLike<number>>)=>{
+      const pixels=await read
+      if(!active())return
+      if(isGPU(r))image.data.set(pixels)
+      else{
+        const data=pixels as Uint8Array
+        for(let y=0;y<size;y++){
+          const start=(size-y-1)*size*4
+          image.data.set(data.subarray(start,start+size*4),y*size*4)
+        }
+      }
+      ctx.putImageData(image,0,0)
+      // toBlob snapshots the canvas now and encodes the same lossless PNG
+      // asynchronously. A CPU-backed canvas avoids a second GPU readback.
+      const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
+      if(blob&&active()&&!photos[id])photos[id]=URL.createObjectURL(blob)
+    }
     try{
       r.setClearColor(0,0)
       for(let id=0;id<apprenticeNames.length;id++){
@@ -86,19 +108,9 @@ export class CrewIdentity {
         try{
           r.setRenderTarget(target)
           r.render(scene,camera)
-          if(isGPU(r)){
-            const read=r.readRenderTargetPixelsAsync(target,0,0,size,size)
-            r.setRenderTarget(previous);r.setClearColor(clear,alpha)
-            pixels.set(await read)
-            if(!active())return
-            r.setClearColor(0,0)
-          }else r.readRenderTargetPixels(target,0,0,size,size,pixels)
-          for(let y=0;y<size;y++){
-            const start=(isGPU(r)?y:size-y-1)*size*4
-            image.data.set(pixels.subarray(start,start+size*4),y*size*4)
-          }
-          ctx.putImageData(image,0,0)
-          photos[id]=canvas.toDataURL('image/png')
+          const read=isGPU(r)?r.readRenderTargetPixelsAsync(target,0,0,size,size)
+            :r.readRenderTargetPixelsAsync(target,0,0,size,size,new Uint8Array(size*size*4))
+          transfers.push(encode(id,read))
         }finally{
           scene.remove(model)
           const skins=new Set<T.Skeleton>()
@@ -108,7 +120,8 @@ export class CrewIdentity {
       }
     }finally{
       r.setRenderTarget(previous as T.WebGLRenderTarget|null);r.setClearColor(clear,alpha)
-      target.dispose();key.dispose()
+      try{await Promise.all(transfers)}
+      finally{target.dispose();key.dispose()}
     }
   }
   dispose(){

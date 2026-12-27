@@ -1,4 +1,6 @@
-import { Box3, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three'
+import type { Vector3 } from 'three'
+import {unpackMesh,type InitialWall,type PackedMesh} from './wall-sections'
+import type {WallPlan} from './plan'
 import type { DepthIndex } from './depth-index'
 import type { Bond } from './fracture'
 
@@ -8,22 +10,71 @@ export interface Request {
   point:Vector3
   radius:number
   variants:number
+  direction?:Vector3
 }
 
-export interface Patch {
+export interface Patch extends PackedMesh {
   tile:number
   state:Uint32Array
-  position:Float32Array
-  normal:Float32Array
-  color:Float32Array
-  uv:Float32Array
-  index:Uint16Array|Uint32Array
-  skin:number
-  sphere:number[]
-  bounds:number[]
   bins:DepthIndex
 }
 export interface Response {id:number, blows:number, patches:Patch[]}
+
+const createWorker=()=>new Worker(new URL('./impact.worker.ts', import.meta.url),{type:'module'})
+
+// Start the stock walls alongside graphics, the frame and the mixing station.
+// Reuse the impact module. No wall, save or editor action waits for a new job.
+export function prepareWalls(specs:WallPlan[]){
+  const ready=new Map<number,InitialWall>(),workers:Worker[]=[]
+  const cores=typeof navigator==='undefined'?0:navigator.hardwareConcurrency
+  if(typeof Worker==='undefined'||!cores||cores<4||!specs.length)return {started:Promise.resolve(),collect:async()=>ready}
+  const queues:WallPlan[][]=cores>=6?[[],[]]:[[]]
+  const area=queues.map(()=>0)
+  for(const spec of [...specs].sort((a,b)=>b.width*b.height-a.width*a.height)){
+    const index=area.indexOf(Math.min(...area))
+    area[index]+=spec.width*spec.height
+    queues[index].push(spec)
+  }
+  // Give the browser a chance to start the module fetches before the
+  // synchronous site build occupies its event loop. Never wait for a
+  // missing worker, a slow network or a background tab indefinitely.
+  let running=0,signal!:()=>void
+  const started=new Promise<void>(resolve=>{
+    const timeout=setTimeout(resolve,220)
+    signal=()=>{clearTimeout(timeout);resolve()}
+  })
+  const jobs=queues.filter(q=>q.length)
+  const done=Promise.all(jobs.map(initial=>new Promise<void>(resolve=>{
+    let signalled=false
+    const began=()=>{if(!signalled){signalled=true;if(++running===jobs.length)signal()}}
+    const finish=()=>{began();resolve()}
+    try{
+      const worker=createWorker()
+      workers.push(worker)
+      const pending=new Set(initial.map(w=>w.id))
+      worker.onmessage=({data}:MessageEvent<InitialWall|'started'>)=>{
+        if(data==='started'){began();return}
+        if(!pending.delete(data?.spec?.id)||!Array.isArray(data.parts)){finish();return}
+        ready.set(data.spec.id,data)
+        if(!pending.size)finish()
+      }
+      worker.onerror=worker.onmessageerror=finish
+      worker.postMessage({initial})
+    }catch{finish()}
+  })))
+  const stop=()=>{for(const worker of workers.splice(0))worker.terminate()}
+  const deadline=setTimeout(stop,15000)
+  void done.then(()=>{clearTimeout(deadline);stop()})
+  const collect=async()=>{
+    // Only collect results already in flight. Any late, unsupported or
+    // failed section uses the same synchronous generator immediately.
+    let timeout:ReturnType<typeof setTimeout>|undefined
+    try{await Promise.race([done,new Promise<void>(resolve=>{timeout=setTimeout(resolve,80)})])}
+    finally{clearTimeout(timeout);clearTimeout(deadline);stop()}
+    return ready
+  }
+  return {started,collect}
+}
 
 // A forecast holds only raw buffers. It never advances the job or touches
 // the rendered scene. Each individual worker's latest swing supersedes its last.
@@ -38,6 +89,7 @@ export function forecastEdge(mark:Vector3,edge:Vector3){
   else edges.set(mark,edge.clone())
 }
 export function redirectImpact(mark:Vector3,actual:Vector3){
+  if(mark===actual)return
   const plan=plans.get(mark)
   if(plan){
     plans.set(actual,plan)
@@ -54,13 +106,13 @@ function retire(slot:number){
   current.worker.terminate()
   delete slots[slot]
 }
-export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:number, variants:number){
+export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:number, variants:number, direction?:Vector3){
   // Late or unavailable worker results use the same generator on the main thread.
   if(unavailable||typeof Worker==='undefined')return
   if(navigator.hardwareConcurrency && navigator.hardwareConcurrency<4)return
   try{
     if(!slots[slot]){
-      const worker=new Worker(new URL('./impact.worker.ts', import.meta.url),{type:'module'})
+      const worker=createWorker()
       slots[slot]={worker,id:0,timer:0}
       worker.onerror=()=>{unavailable=true;retire(slot)}
     }
@@ -74,7 +126,7 @@ export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:num
     clearTimeout(job.timer)
     job.timer=window.setTimeout(()=>retire(slot),5000)
     const target=edges.get(point)??point
-    job.worker.postMessage({id:job.id,field:field.forecastArea(target),point:target,radius,variants} satisfies Request)
+    job.worker.postMessage({id:job.id,field:field.forecastArea(target),point:target,radius,variants,direction} satisfies Request)
   }catch{
     unavailable=true
     retire(slot)
@@ -102,15 +154,5 @@ export function takeImpact(field:Bond, point:Vector3){
 export function verifiedMesh(field:Bond,tile:number,patches:Patch[]){
   const p=patches.find(p=>p.tile===tile)
   if(!p||!field.patchState(tile,p.state))return
-  const mesh=new BufferGeometry()
-  mesh.setAttribute('position',new BufferAttribute(p.position,3))
-  mesh.setAttribute('normal',new BufferAttribute(p.normal,3))
-  mesh.setAttribute('color',new BufferAttribute(p.color,3))
-  mesh.setAttribute('uv',new BufferAttribute(p.uv,2))
-  mesh.setIndex(new BufferAttribute(p.index,1))
-  mesh.addGroup(0,p.skin,0)
-  mesh.addGroup(p.skin,p.index.length-p.skin,1)
-  mesh.boundingSphere=new Sphere(new Vector3().fromArray(p.sphere),p.sphere[3])
-  mesh.boundingBox=new Box3(new Vector3().fromArray(p.bounds),new Vector3().fromArray(p.bounds,3))
-  return mesh
+  return unpackMesh(p)
 }

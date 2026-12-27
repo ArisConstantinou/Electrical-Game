@@ -1,5 +1,7 @@
 import { Bond, Surface } from './fracture'
 import { indexDepth } from './depth-index'
+import type {WallPlan} from './plan'
+import {packMesh,packWall} from './wall-sections'
 import type { Patch, Request, Response } from './impact'
 
 // The phase of a chip depends on the wall's strike counter. Prepare the
@@ -11,22 +13,16 @@ export function forecast(data:Request,send:(result:Response,transfer:Transferabl
     const wall:Bond=Object.assign(Object.create(Bond.prototype),
       offset===variants-1?field:structuredClone(field))
     wall.blows+=offset
-    if(!wall.hit(point,radius,1))continue
+    if(!wall.hit(point,radius,1,undefined,data.direction))continue
     const patches:Patch[]=[], transfer:Transferable[]=[]
     for(const tile of wall.dirty){
       const surface=new Surface(wall)
       surface.patch(tile,true)
-      const g=surface.geometry(), s=g.boundingSphere!
-      g.computeBoundingBox()
-      const a=g.attributes,box=g.boundingBox!,bins=indexDepth(g,true)
-      const patch:Patch={tile,state:wall.patchState(tile)!,bins,
-        bounds:[...box.min.toArray(),...box.max.toArray()],
-        position:a.position.array as Float32Array,normal:a.normal.array as Float32Array,
-        uv:a.uv.array as Float32Array,color:a.color.array as Float32Array,
-        index:g.index!.array as Uint16Array|Uint32Array,
-        skin:g.groups[0].count,sphere:[...s.center.toArray(),s.radius]}
+      const g=surface.geometry(),packed=packMesh(g,transfer)
+      const bins=indexDepth(g,true)
+      const patch:Patch={...packed,tile,state:wall.patchState(tile)!,bins}
       patches.push(patch)
-      for(const field of [patch.state,patch.position,patch.normal,patch.uv,patch.color,patch.index,bins.heads,bins.links]){
+      for(const field of [patch.state,bins.heads,bins.links]){
         transfer.push(field.buffer as ArrayBuffer)
       }
     }
@@ -34,6 +30,15 @@ export function forecast(data:Request,send:(result:Response,transfer:Transferabl
   }
 }
 
-if(typeof self!=='undefined')self.onmessage=({data}:MessageEvent<Request>)=>{
+if(typeof self!=='undefined')self.onmessage=({data}:MessageEvent<Request|{initial:WallPlan[]}>)=>{
+  if('initial' in data){
+    self.postMessage('started')
+    for(const spec of data.initial){
+      const transfer:Transferable[]=[]
+      const wall=packWall(spec,transfer)
+      self.postMessage(wall,{transfer})
+    }
+    return
+  }
   forecast(data,(result,transfer)=>self.postMessage(result,{transfer}))
 }

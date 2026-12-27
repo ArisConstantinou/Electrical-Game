@@ -30,7 +30,10 @@ export class MotorSound{
   }
   private async load(){
     const {motors,cues,mpegDelay}=await import('./motor-recordings')
-    const bytes=Uint8Array.from(atob(motors),c=>c.charCodeAt(0))
+    // The audio module arrives just after Start. Fill one exact buffer
+    // without building an intermediate array of individual characters.
+    const raw=atob(motors),bytes=new Uint8Array(raw.length)
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
     const b=await this.ctx.decodeAudioData(bytes.buffer)
     const sr=b.sampleRate,n=Math.round(.038*sr)
     // Crossfade *after* decoding to avoid any MP3 frame or sample-rate seam.

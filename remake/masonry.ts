@@ -1,6 +1,7 @@
 import {gravity,substeps,type ContactFrame} from './physics'
 import {finishes} from './surface'
 import * as T from 'three'
+import {buildSections,sectionColumns,sectionRows,type InitialWall} from './wall-sections'
 import {PatchDraw} from './patch-draw'
 import { prepareImpact, takeImpact, verifiedMesh, type Patch } from './impact'
 import { indexDepth, probeScale, type DepthIndex } from './depth-index'
@@ -12,9 +13,6 @@ import { dustCloud, fragments, Plates } from './rubble'
 // Cell strengths, blade energy and the fracture model are gameplay parameters.
 type WallMesh = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial[]>
 type WallSection = { surface: Surface, mesh: WallMesh, probe: ReturnType<typeof depthProbe> }
-// Group intact tiles for rendering. Individual tile IDs, the contact grid
-// and the small independently rebuilt patches stay at the original scale.
-const sectionColumns=16,sectionRows=9
 type Sample = { texture: T.Texture, ready: Promise<void>, users: number }
 const samples = new Map<string, Sample>()
 
@@ -432,7 +430,7 @@ export class Masonry {
   contacts?:ContactFrame
   private particles?: Breakout
 
-  constructor(width: number, height: number, depth: number, seed: number, chase?:(x:number,y:number)=>number, edits?:Edits) {
+  constructor(width: number, height: number, depth: number, seed: number, chase?:(x:number,y:number)=>number, edits?:Edits, prepared?:InitialWall) {
     this.group.name = 'Running bond · hollow clay and mortar'
     this.group.userData.raycastBounds = this.bounds
     this.field = new Bond(width, height, depth, seed)
@@ -473,7 +471,7 @@ export class Masonry {
         map: aggregate, normalMap: normal, normalScale: new T.Vector2(.84, .84), roughness: .97 })
     ]
     if (clay && aggregate && relief) earthenware(this.materials[0], aggregate, relief, seed)
-    this.build()
+    this.build(chase||edits?undefined:prepared)
   }
 
   private mesh(g: T.BufferGeometry, name: string) {
@@ -483,25 +481,15 @@ export class Masonry {
     this.group.add(m)
     return m
   }
-  private build() {
+  private build(prepared?:InitialWall) {
     const b = this.field
-    for (let y = 0; y < b.rows; y += sectionRows) for (let x = 0; x < b.across; x += sectionColumns) {
-      const surface = new Surface(b)
-      const endX=Math.min(x+sectionColumns,b.across),endY=Math.min(y+sectionRows,b.rows)
-      for (let j = y; j < endY; j++) for (let i = x; i < endX; i++) {
-        const tile=j*b.across+i
-        if(!b.dirty.has(tile)){surface.patch(tile,false);continue}
-        // Retain a separate depth probe for the fine contact solver. Only
-        // new strikes need an independently replaceable GPU mesh.
-        const patch=new Surface(b)
-        patch.patch(tile,true)
-        const geometry=patch.geometry()
-        this.probes.set(tile,depthProbe(geometry,b.depth))
-        this.indexPatch(tile,geometry)
-        surface.append(tile,geometry)
-        b.dirty.delete(tile)
+    for(const {surface,geometry,fine} of buildSections(b,prepared)){
+      // Preserve a separate depth probe for each weathered tile.
+      for(const [tile,patch] of fine){
+        this.probes.set(tile,depthProbe(patch,b.depth))
+        this.indexPatch(tile,patch)
       }
-      const mesh = this.mesh(surface.geometry(), 'Fired masonry')
+      const mesh=this.mesh(geometry,'Fired masonry')
       const section = { surface, mesh, probe: depthProbe(mesh.geometry, b.depth) }
       this.intact.push(section)
       // Use the actual section bounds, including uneven joints and edge lips.
@@ -566,8 +554,8 @@ export class Masonry {
   flake(point:T.Vector3,radius:number,volume:number){
     this.prepareDebris().emit(point,radius,volume,false)
   }
-  prepareStrike(slot:number, point:T.Vector3, radius:number, variants:number) {
-    prepareImpact(slot,this.field,point,radius,variants)
+  prepareStrike(slot:number, point:T.Vector3, radius:number, variants:number, direction?:T.Vector3) {
+    prepareImpact(slot,this.field,point,radius,variants,direction)
   }
   hit(point: T.Vector3, radius: number, energy: number,direction?:T.Vector3) {
     const b = this.field

@@ -88,25 +88,6 @@ function restoreTarget(renderer:GameRenderer,target:T.RenderTarget|null){
   else renderer.setRenderTarget(target as T.WebGLRenderTarget|null)
 }
 
-// Native compileAsync builds a culled render list synchronously. Make the
-// idle water effect available to that list without drawing it on screen.
-function warmPart(renderer:GameRenderer,part:T.Object3D,camera:T.Camera,scene:T.Scene){
-  if(!isGPU(renderer))return renderer.compileAsync(part,camera,scene)
-  const visible=part.visible,culled:T.Object3D[]=[]
-  try{
-    part.visible=true
-    part.traverseVisible(o=>{
-      if(o instanceof T.Mesh&&o.frustumCulled){culled.push(o);o.frustumCulled=false}
-    })
-    return renderer.compileAsync(part,camera,scene)
-  }finally{
-    part.visible=visible
-    for(const o of culled)o.frustumCulled=true
-  }
-}
-
-
-
 const surfaceShader={
   name:'Hose runoff',
   uniforms:{
@@ -221,6 +202,8 @@ class ReflectedScenery {
     renderer.initRenderTarget(this.backing)
     this.valid=false
   }
+
+  invalidate(){this.valid=false}
 
   reset(){
     this.valid=false
@@ -570,8 +553,8 @@ class Runoff {
     scene.add(plane)
   }
 
-  // Bind the reflection inputs now. The actual reflected scene depends on
-  // where water lands and should never gate entry to a dry construction site.
+  invalidateMirror(){this.scenery.invalidate()}
+
   prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,roots:readonly T.Object3D[]){
     this.eye=camera
     this.shadows.length=0
@@ -738,7 +721,8 @@ function makeJet(){
 
 export class Water {
   private readonly runoff:Runoff
-  private warmIndex=0
+  get reflectionTarget(){return this.runoff.plane.getRenderTarget()}
+  reflectionCamera(eye:T.Camera){return this.runoff.plane.getReflectionCamera(eye)}
   get waterBackend(){return this.runoff.solver.backend}
   get waterSteps(){return this.runoff.solver.steps}
   private readonly edge:SlabRunoff
@@ -819,16 +803,36 @@ export class Water {
 
   prepare(renderer:GameRenderer,scene:T.Scene,camera:T.Camera,roots:readonly T.Object3D[]){
     this.runoff.prepare(renderer,scene,camera,roots)
-    this.warmIndex=0
   }
 
-  // At most one small shader job per idle turn. Use the normal first draw
-  // if the player leaves the menu before all four jobs have run.
-  warmNext(renderer:GameRenderer,scene:T.Scene,camera:T.Camera){
-    const part=[this.jet,this.splashes,this.edge.mesh,this.runoff.plane][this.warmIndex]
-    if(!part)return
-    this.warmIndex++
-    return warmPart(renderer,part,camera,scene)
+  // Exercise the real reflection camera with an empty depth map. Never run
+  // a water step or leave an impact, active particle or visible patch behind.
+  withDryEffects(draw:()=>void){
+    const plane=this.runoff.plane,jet=this.jet,splash=this.splashes,edge=this.edge.mesh
+    if(plane.visible||jet.visible||splash.visible||edge.visible)return draw()
+    const hit=jet.material.uniforms.hit.value
+    const saved=hit.clone(),position=plane.position.clone(),scale=plane.scale.clone()
+    const count=splash.count,first=new T.Matrix4()
+    splash.getMatrixAt(0,first)
+    try{
+      hit.set(0,0,-1)
+      plane.position.set(0,.002,0)
+      plane.scale.set(10,8,1)
+      splash.count=1
+      splash.setMatrixAt(0,new T.Matrix4().makeTranslation(0,-100,0))
+      splash.instanceMatrix.needsUpdate=true
+      jet.visible=splash.visible=plane.visible=edge.visible=true
+      draw()
+    }finally{
+      jet.visible=splash.visible=plane.visible=edge.visible=false
+      splash.count=count
+      splash.setMatrixAt(0,first)
+      splash.instanceMatrix.needsUpdate=true
+      plane.position.copy(position)
+      plane.scale.copy(scale)
+      this.runoff.invalidateMirror()
+      hit.copy(saved)
+    }
   }
 
   private impact(dt:number,tip:T.Vector3,hit:T.Vector3){

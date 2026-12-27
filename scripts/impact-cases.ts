@@ -7,7 +7,61 @@ import {indexDepth} from '../remake/depth-index'
 import {fragments} from '../remake/rubble'
 import {flake} from '../remake/flake'
 
+import {packWall,buildSections,wallSeed} from '../remake/wall-sections'
+import {initialPlan} from '../remake/plan'
+import type {BufferGeometry} from 'three'
+
+function compareWall(a:BufferGeometry,b:BufferGeometry){
+  for(const key of ['position','uv','normal','color'])
+    assert.deepEqual(a.attributes[key].array,b.attributes[key].array)
+  assert.deepEqual(a.index!.array,b.index!.array)
+  assert.deepEqual(a.groups,b.groups)
+  assert.deepEqual(a.boundingSphere,b.boundingSphere)
+  b.computeBoundingBox()
+  assert.deepEqual(a.boundingBox,b.boundingBox)
+}
+
+function initialWalls(){
+  let sections=0,probes=0
+  for(const spec of initialPlan.walls){
+    const transfers:Transferable[]=[]
+    const result=packWall(spec,transfers)
+    const received=structuredClone(result,{transfer:transfers})
+    assert.equal(result.parts[0].geometry.position.length,0)
+    const make=()=>new Bond(spec.width,spec.height,spec.depth,wallSeed(spec.id))
+    const remote=make(),direct=make()
+    const original=buildSections(direct)
+    for(const a of buildSections(remote,received)){
+      const step=original.next()
+      assert.equal(step.done,false)
+      const b=step.value
+      compareWall(a.geometry,b.geometry)
+      assert.deepEqual(a.fine.size,b.fine.size)
+      for(const [id,g] of a.fine){
+        compareWall(g,b.fine.get(id)!)
+        probes++
+      }
+      assert.deepEqual(a.surface.ranges,b.surface.ranges)
+      // Cover two tiles on the same frame and check that all pending
+      // index uploads still refer to the correct brick and mortar runs.
+      const ids=[...a.surface.ranges.keys()]
+      for(const tile of [ids[0],ids.at(-1)!]){
+        a.surface.cover(a.geometry,tile)
+        b.surface.cover(b.geometry,tile)
+      }
+      assert.deepEqual(a.geometry.index!.array,b.geometry.index!.array)
+      assert.deepEqual(a.geometry.index!.updateRanges,b.geometry.index!.updateRanges)
+      sections++
+    }
+    assert.ok(original.next().done)
+    assert.deepEqual(remote.dirty,direct.dirty)
+  }
+  assert.ok(probes>0)
+  console.log(initialPlan.walls.length+' initial walls, '+sections+' sections and '+probes+' weathered tiles identical after transfer and cuts.')
+}
+
 export function impactCases(){
+  initialWalls()
   const wall=new Bond(2.4,2.8,.2,892), point=new Vector3(.42,1.59,0)
   assert.equal(wall.hit(point,.038,1),0,'A first hammer blow should load the face, not remove it')
   assert.equal(wall.changes.size,0)
@@ -66,7 +120,22 @@ export function impactCases(){
       b.offset(i,j,rear?b.nz:0)+(rear?-b.depth+.0001:-.0001))
     const chips:Loss={crushed:[],detached:[]}
     for(let i=0;i<5&&!chips.detached.length;i++){
+      // The snapshot goes through the same structured-clone boundary as a
+      // browser worker. Forecasting oblique cuts must not change live damage.
+      const prediction:Response[]=[]
+      const request=structuredClone({field:b.forecastArea(hit),point:hit,radius:.038,id:1,variants:1,direction})
+      forecast(request,(r,transfer)=>prediction.push(structuredClone(r,{transfer})))
       const n=b.hit(hit,.038,1,chips,direction)
+      assert.equal(prediction.length,n?1:0)
+      if(n){
+        assert.ok(b.dirty.size)
+        assert.equal(prediction[0].blows,b.blows)
+        for(const id of b.dirty){
+          const mesh=verifiedMesh(b,id,prediction[0].patches)
+          assert.ok(mesh,'Angled first-person impact must match on both wall faces')
+          mesh.dispose()
+        }
+      }
       if(i<2)assert.equal(n,0,'A fresh plate must resist at least two blows')
       if(n)break
     }
