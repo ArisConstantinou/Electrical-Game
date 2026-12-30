@@ -1,4 +1,5 @@
 import './plan-page.css'
+import {cases,rowName,rowCount,validRow} from './box-row'
 import {clipboardTabs} from './clipboard-tabs'
 import {faceFrame,panelRect,pickFixing,pickWall,roomInk,roomLayout,sentBoxes,wallInk,type RoomLayout} from './plan-ink'
 import {fixingError,maxFixingHeight,snapFixing,type PlanFixing} from './plan-layout'
@@ -74,13 +75,14 @@ export class PlanPage {
     if(!validFeed(saved.via)||!hasWall(saved.wall)||!validCircuit(saved.circuit)||typeof saved.back!=='boolean'||![1,2].includes(saved.gang))return
     const ids=new Set<number>()
     for(const p of saved.points){
-      if(!p||!validFeed(p.via)||!hasWall(p.wall)||!Number.isSafeInteger(p.id)||p.id<1||p.id>36||ids.has(p.id)||
+      if(!p||!validRow(p)||!validFeed(p.via)||!hasWall(p.wall)||!Number.isSafeInteger(p.id)||p.id<1||p.id>36||ids.has(p.id)||
         !validCircuit(p.circuit)||![1,2].includes(p.gang)||typeof p.back!=='boolean'||
         !Number.isFinite(p.x)||!Number.isFinite(p.y))return
       const {x,y}=snapFixing(this.plan.walls.find(w=>w.id===p.wall)!,p.x,p.y,p.via)
       if(Math.abs(x-p.x)>.0051||Math.abs(y-p.y)>.0051)return
       ids.add(p.id)
     }
+    if(rowCount(saved.points)>36)return
     this.draft=structuredClone(saved)
     if(!this.here.some(p=>p.id===saved.selected))this.select(this.here.at(-1)?.id??-1)
   }
@@ -107,7 +109,9 @@ export class PlanPage {
       '<div class="fp-add">'+button('1',one+'<span>+ 1G</span>')+button('2',two+'<span>+ 2G</span>')+
       button('stack','Stack','title="Add a box at the same horizontal position"')+
       '<select aria-label="Circuit" data-circuit><option value="panel" disabled hidden>DB-01</option>'+Array.from({length:6},(_,i)=>'<option value="'+(i+1)+'">Circuit '+(i+1)+'</option>').join('')+'</select></div>'+
-      '<div class="fp-feed"><select data-via aria-label="PVC route for circuit">'+
+      '<div class="fp-feed"><select data-join aria-label="Join boxes to the right" title="Join boxes to the selected fixing">'+
+      '<option value="">Join</option><option value="1">Join 1G</option><option value="2">Join 2G</option>'+
+      '<option value="pop">Detach last</option></select><select data-via aria-label="PVC route for circuit">'+
       '<option value="wall">Direct on wall</option><option value="over">From above</option><option value="floor">From floor</option></select>'+
       button('row','4 × 2G · 50 cm','title="Add four double sockets with their lower edge 50 cm above the floor"')+'</div>'+
       '<div class="fp-edit"><select aria-label="Select fixing by height" data-point></select>'+
@@ -128,6 +132,17 @@ export class PlanPage {
       this.remember()
       this.draft.gang=(e.target as HTMLSelectElement).value==='2'?2:1
       if(this.selected)this.selected.gang=this.draft.gang
+      this.refresh()
+    }
+    this.getNode<HTMLSelectElement>('[data-join]').onchange=e=>{
+      const menu=e.target as HTMLSelectElement,value=menu.value,p=this.selected
+      menu.value=''
+      if(!p||!value)return
+      this.remember()
+      if(value==='pop'){
+        p.attached?.pop()
+        if(!p.attached?.length)delete p.attached
+      }else (p.attached??=[]).push(value==='2'?2:1)
       this.refresh()
     }
     this.getNode<HTMLSelectElement>('[data-via]').onchange=e=>{
@@ -193,7 +208,7 @@ export class PlanPage {
     this.highlight.show(world,w,hovering)
     this.canvas!.style.cursor=hovering?'pointer':'default'
     this.getNode('[data-info]').textContent=(hovering&&w.id!==this.draft.wall?'Hover':'Selected')+' · Wall '+w.id+
-      ' · '+w.width.toFixed(2)+' × '+w.height.toFixed(2)+' m · '+faceDistance(w,this.draft.back,world.player).toFixed(1)+' m away'
+      ' · '+w.width.toFixed(2)+' × '+w.height.toFixed(2)+' m · '+Math.round(w.depth*100)+' cm · '+faceDistance(w,this.draft.back,world.player).toFixed(1)+' m away'
   }
   private liveInfo(){
     const work=this.orders.work,w=this.wall,back=this.draft.back
@@ -248,7 +263,7 @@ export class PlanPage {
   }
   private add(gang:1|2,x:number,y:number){
     const d=this.draft
-    if(d.points.length>=36){this.message='Send this batch before adding more boxes.';this.refresh();return}
+    if(rowCount(d.points)>=36){this.message='Send this batch before adding more boxes.';this.refresh();return}
     let id=1
     while(d.points.some(p=>p.id===id))id++
     d.points.push({id,wall:d.wall,back:d.back,gang,circuit:d.circuit,via:d.via,...snapFixing(this.wall,x,y,d.via)})
@@ -260,9 +275,9 @@ export class PlanPage {
     const a=this.selected,wall=this.wall
     if(stack&&!a)return
     const installed=this.traces
-    const clear=(x:number,y:number)=>!this.draft.points.some(p=>p.wall===wall.id&&Math.hypot(p.x-x,p.y-y)<.30-1e-8)&&
+    const clear=(x:number,y:number)=>!this.draft.points.some(p=>p.wall===wall.id&&cases(p,p.back).some(b=>Math.hypot(b.x-x,b.y-y)<.30-1e-8))&&
       !this.boards.some(d=>inDB(d,x,y,this.draft.back,.11))&&
-      !installed.some(j=>j.wall===wall.id&&j.ends?.some(b=>b&&Math.hypot(b.x-x,b.y-y)<.30-1e-8))
+      !installed.some(j=>j.wall===wall.id&&j.ends?.some(b=>b&&cases(b,j.back).some(q=>Math.hypot(q.x-x,q.y-y)<.30-1e-8)))
     const trySpot=(x:number,y:number)=>{
       const p=snapFixing(wall,x,y,this.draft.via)
       if(!clear(p.x,p.y))return false
@@ -320,7 +335,7 @@ export class PlanPage {
         if(!d.points.length||this.drag)return
         const result=transferPlan(this.orders,d.points)
         if(result.error){this.message=result.error;break}
-        const n=d.points.length
+        const n=rowCount(d.points)
         this.history=[];d.points=[];d.selected=-1;d.circuit=d.circuit%6+1
         this.actions.issued(e,n)
         return
@@ -396,12 +411,12 @@ export class PlanPage {
     const before=this.save(),q=frame.local(u,v)
     if(hit)this.select(hit.id)
     else{
-      if(u<frame.left||u>frame.right||v<frame.top||v>frame.floor||this.draft.points.length>=36||accessError(this.plan,this.wall,this.draft.back))return
+      if(u<frame.left||u>frame.right||v<frame.top||v>frame.floor||rowCount(this.draft.points)>=36||accessError(this.plan,this.wall,this.draft.back))return
       this.add(this.draft.gang,this.align(q.x),q.y)
     }
     const p=this.selected!
     this.drag={pointer:e.pointerId,dx:p.x-q.x,dy:p.y-q.y,u,v,moved:false,before}
-    c.setPointerCapture(e.pointerId)
+    if(!document.pointerLockElement)c.setPointerCapture(e.pointerId)
     this.refresh()
   }
   private align(x:number,skip?:number){
@@ -467,16 +482,20 @@ export class PlanPage {
     const locked=!!(panel||fixed)
     if(!locked)this.inspectRun=undefined
     const p=this.selected,read=fixed??p,location=panel??read
-    const reserved=d.points.find(p=>this.orders.work.db.items.some(db=>p.wall===db.wall.spec.id&&inDB(db,p.x,p.y,!!p.back,p.gang===2?.091:.056)))
+    const reserved=d.points.flatMap(a=>cases(a,a.back)).find(p=>this.orders.work.db.items.some(db=>p.wall===db.wall.spec.id&&inDB(db,p.x,p.y,!!p.back,p.gang===2?.091:.056)))
     const error=reserved?'Wall '+reserved.wall+' · Leave the DB-01 and its lower chase clear.':d.points.length?fixingError(this.plan,d.points):''
     const unavailable=this.map?'':accessError(this.plan,wall,d.back)
     if(!moving){
       this.getNode<HTMLSelectElement>('[data-wall]').value=String(d.wall)
       this.getNode<HTMLSelectElement>('[data-circuit]').value=panel?'panel':String(fixed?.circuit??d.circuit)
+      const join=this.getNode<HTMLSelectElement>('[data-join]')
+      join.disabled=!p||this.map||!!this.drag
+      join.options[1].disabled=join.options[2].disabled=rowCount(d.points)>=36
+      join.options[3].disabled=!p?.attached?.length
       const feed=this.getNode<HTMLSelectElement>('[data-via]')
       feed.value=panel?'floor':fixed?fixed.via:d.via??'wall'
       feed.disabled=locked||this.map||!!this.drag
-      this.action('row').disabled=this.map||!!unavailable||d.points.length>32||!!this.drag
+      this.action('row').disabled=this.map||!!unavailable||rowCount(d.points)>32||!!this.drag
       const list=this.getNode<HTMLSelectElement>('[data-point]')
       const options=[...this.here,...sent].sort((a,b)=>b.y-a.y||a.x-b.x).map(a=>{
         const key='run' in a?'sent-'+a.run:a.id
@@ -496,7 +515,7 @@ export class PlanPage {
       size.disabled=locked||this.map||!!this.drag
       this.getNode<HTMLSelectElement>('[data-wall]').disabled=!!this.drag
       this.getNode<HTMLSelectElement>('[data-circuit]').disabled=locked||this.map||!!this.drag
-      for(const id of ['1','2'])this.action(id).disabled=this.map||!!unavailable||d.points.length>=36
+      for(const id of ['1','2'])this.action(id).disabled=this.map||!!unavailable||rowCount(d.points)>=36
       this.action('face').textContent=d.back?'Rear':'Front'
       this.action('face').setAttribute('aria-label',d.back?'Rear · Switch to front':'Front · Switch to rear')
       this.action('map').textContent=this.map?'Elevation':'Room map'
@@ -511,9 +530,9 @@ export class PlanPage {
         this.action('y+').disabled=this.map||p.y>=maxFixingHeight(wall)
         this.action('y-').disabled=this.map||p.y<=.32
       }
-      this.action('stack').disabled=!p||this.map||!!unavailable||d.points.length>=36
+      this.action('stack').disabled=!p||this.map||!!unavailable||rowCount(d.points)>=36
       this.action('undo').disabled=!this.history.length
-      this.action('send').textContent=d.points.length?'Spray & assign ('+d.points.length+')':'Spray & assign'
+      this.action('send').textContent=d.points.length?'Spray & assign ('+rowCount(d.points)+')':'Spray & assign'
     }
     this.action('send').disabled=!d.points.length||!!error||!!this.drag
     this.getNode('[data-read=x]').textContent=location&&!this.map?'X '+cm(wall.width/2+(d.back?-location.x:location.x))+' cm':'X —'
@@ -523,13 +542,14 @@ export class PlanPage {
     this.lastPanels=this.panelStatus()
     const info=this.getNode('[data-info]')
     const inspection=panel&&!this.map?'DB-01 · 11 cm · '+panel.pipes+'/6 PVC · '+
-      (this.orders.work.db.complete(panel)?'Complete':Math.floor(this.orders.work.db.progress(panel.run)*100)+'%'):fixed&&!this.map?fixed.status+' · C'+fixed.circuit+' · '+fixed.gang+'G · '+
+      (this.orders.work.db.complete(panel)?'Complete':Math.floor(this.orders.work.db.progress(panel.run)*100)+'%'):fixed&&!this.map?fixed.status+' · C'+fixed.circuit+' · '+rowName(fixed)+' · '+
       (bottom?'Base '+cm(fixed.y-.037):'Centre '+cm(fixed.y))+' cm · Sent boxes are locked.':''
     info.classList.toggle('fp-error',!!(this.message||!inspection&&(error||unavailable)))
     if(this.map){
       info.classList.remove('fp-error')
       this.mapReadout()
-    }else info.textContent=this.message||inspection||error||unavailable||(p&&p.y>=maxFixingHeight(wall)?'Maximum height · '+cm(maxFixingHeight(wall))+' cm · 20 cm below the top.':
+    }else info.textContent=this.message||inspection||error||unavailable||(p?.attached?.length?rowName(p)+' · Joined 20 / 16 mm · Moves as one':
+      p&&p.y>=maxFixingHeight(wall)?'Maximum height · '+cm(maxFixingHeight(wall))+' cm · 20 cm below the top.':
       p&&bottom?'Base '+cm(p.y-.037)+' cm · '+(p.via==='floor'?'Two drops per box · Two open ends':'Upper entries · Two open ends'):
       p?'Drag to move · Stack keeps X · Y is height above floor.':
       this.traces.some(j=>j.wall===wall.id&&j.back===d.back&&j.floor)?this.lastProgress+' · Gold rings mark open ends.':

@@ -3,11 +3,17 @@ import type {Wall} from './world'
 import type {XY} from './tracing'
 import {pipeZ} from './route'
 
-export type Box={wall:Wall,id:number,back:boolean,x:number,y:number,gang:1|2,angle?:number,mortar?:number,levelled?:boolean}
+export type Box={wall:Wall,id:number,back:boolean,x:number,y:number,gang:1|2,coupled?:number,angle?:number,mortar?:number,levelled?:boolean}
 export type Link={box:number,port:string}
 export type Links=[Link|null,Link|null]
 export type Port={link:Link,tip:Vector3,normal:Vector3}
 export const halfWidth=(box:Box)=>box.gang===1?.037:.072
+// Facing cases: upper spigot on the left, lower spigot on the right.
+// Socket axes are 34 mm apart. A 16 mm gap leaves an 11 mm engagement.
+export const jointGap=.016
+export const sideBit=(b:Box,worldSign:number)=>worldSign*(b.back?-1:1)>0?2:1
+export const joined=(a:Box,b:Box)=>a!==b&&a.wall===b.wall&&a.back===b.back&&
+  Math.abs(a.y-b.y)<1e-6&&Math.abs(Math.abs(a.x-b.x)-halfWidth(a)-halfWidth(b)-jointGap)<1e-6
 export const covers=(b:Box,p:XY,pad=0)=>Math.abs(p.x-b.x)<=halfWidth(b)+pad&&Math.abs(p.y-b.y)<=.037+pad
 export const lead=(p:Port,d:number)=>p.tip.clone().addScaledVector(p.normal,d)
 
@@ -22,6 +28,7 @@ export function ports(b:Box){
   }
   for(const s of [-1,1]){
     for(const n of b.gang===2?[-48,-14,14,48]:[-14,14])add((s>0?'T':'B')+n,n/1000,.037*s,0,s)
+    if((b.coupled??0)&(s>0?2:1))continue
     for(const n of [-17,17])add((s>0?'R':'L')+n,halfWidth(b)*s,n/1000,s,0)
   }
   return list

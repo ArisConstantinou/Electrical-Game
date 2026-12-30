@@ -1,6 +1,7 @@
 import {finishes} from './surface'
 import {wear} from './stock-wear'
 import * as T from 'three'
+import {villaLayout,spans,lintelBase,lintelThickness} from './villa'
 import { initialPlan, type Plan } from './plan'
 import { sequence, SiteKit, type Point } from './site-kit'
 
@@ -131,6 +132,33 @@ function cast(kit: SiteKit, mat: T.MeshStandardMaterial, bay: Bay, centre: Point
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
   kit.add(geo,mat)
+}
+
+// Only the folded support and fasteners belong to the immutable batch.
+function lintel(kit:SiteKit,b:Bay,span:typeof spans[number],angle:T.MeshStandardMaterial){
+  const {depth,width}=span
+  const bottom=lintelBase(span),lip=depth>.39?.055:.048
+  const rotation:Point=[0,b.yaw,0]
+  const plate=(m:T.MeshStandardMaterial,x:number,y:number,z:number,size:Point,r:number,light=1)=>
+    kit.block(m,b.at(x,y,z),size,r,rotation,light)
+  const half=width/2
+  plate(angle,0,bottom+lintelThickness/2,0,[width+.244,lintelThickness,depth+.058],.0016,.79)
+  for(const side of [-1,1]){
+    const z=side*(depth/2+.026)
+    plate(angle,0,bottom+lip/2+.005,z,[width+.244,lip,.006],.0014)
+    plate(angle,0,bottom+lip+.004,z-side*.007,[width+.244,.004,.021],.0014,1.3)
+    for(const end of [-1,1]){
+      const x=end*(half+.062),y=bottom+.005+lip/2
+      // A bearing plate and two short studs sit beyond the clear span.
+      plate(angle,x,y,z+side*.004,[.104,lip-.006,.004],.001,.82)
+      for(const dx of [-.029,.029]){
+        const at=(d:number)=>b.at(x+dx,y,z+side*d)
+        kit.rod(angle,at(.006),at(.008),.012,16)
+        kit.add(new T.CylinderGeometry(.008,.008,.008,6).rotateX(PI/2).rotateY(b.yaw)
+          .translate(...at(.012)),angle,1.24)
+      }
+    }
+  }
 }
 
 export class Interior {
@@ -285,6 +313,17 @@ export class Interior {
     for (let i=1;i<8;i++) kit.block(bed,[i*1.25-5,2.8011,0],[.0059,.0015,7.99],0,undefined,.54)
     for (let j=1;j<4;j++) kit.block(bed,[0,2.80155,j*2-4],[9.99,.0014,.0059],0,undefined,.54)
 
+    if(villaLayout(plan)){
+      const angle=kit.material('Folded steel lintels',0x74736d,.61,.33,undefined,undefined,1,.47)
+      angle.map=angle.roughnessMap=wear('alloy')
+      for(const s of spans){
+        const bay=new Bay(s.x,s.z,s.alongZ?PI/2:0,950+s.wall)
+        kit.section='lintel'
+        lintel(kit,bay,s,angle)
+        kit.section=undefined
+        if(s.sill)cast(kit,concrete,bay,[0,s.sill+.023,0],[s.width-.006,.046,s.depth+.056],1)
+      }
+    }
     if (unchanged(1,2,9)) column(-2.50,-2.90,371)
     if (unchanged(1,4)) column(2.50,-2.90,732)
     if (unchanged(3,7)) column(-2.50,3.30,127)

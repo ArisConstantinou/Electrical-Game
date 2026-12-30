@@ -1,3 +1,7 @@
+import {FreeTrowel} from './free-trowel'
+import {SitePointer} from './site-pointer'
+import {actionImage,pictogram} from './site-icons'
+import {clockLabel as fmt,dayLength} from './daylight'
 import {createRenderer,firstFrame,graphicsInfo,isGPU,usingWebGPU,webglURL} from './graphics'
 import {duringStartup,fileProgress,showStage,StartupTimeout} from './startup'
 import {prepareCase,prepareView} from './first-frame'
@@ -28,14 +32,14 @@ import {PlanPage} from './plan-page'
 import {Work,tools,keys,steps,Job,Stroke} from './work'
 import {SiteSound} from './sound'
 import {openEditor} from './editor'
-import {checkPlan,clamp,Plan,initialPlan,finishedPlan} from './plan'
+import {villaPlan as initialPlan} from './villa'
+import {checkPlan,clamp,Plan,finishedPlan} from './plan'
 import {Input,el} from './input'
 import type {Edits} from './fracture'
 
-type Mode='transition'|'home'|'play'|'commands'|'inventory'|'help'|'editor'|'complete'|'assign'|'details'|'viewer'|'benchmark'|'settings'
+type Mode='watch'|'transition'|'home'|'play'|'commands'|'inventory'|'help'|'editor'|'complete'|'assign'|'details'|'viewer'|'benchmark'|'settings'
 const slot='wire.hillside.shift.2'+(import.meta.env.DEV&&location.search.includes('inspect=1')?'.inspection':'')
-type Save={v:1,db?:ReturnType<Work['db']['save']>,supplies?:SupplySave,layout?:ReturnType<PlanPage['save']>,dates?:(string|null)[],commands?:ReturnType<CrewOrders['saveCommands']>,ladder?:ReturnType<Ladder['save']>,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],sprayJobs?:CrewOrders['sprayJobs'],finishedLines?:CrewOrders['finishedLines'],autoSpray?:boolean,mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],portions:number,removed:number,tool:string,pose:number[]}
-const fmt=(h:number)=>[Math.floor(h),Math.round((h%1)*60)].map(n=>String(n).padStart(2,'0')).join(':')
+type Save={v:1,skim?:ReturnType<FreeTrowel['save']>,cart?:ReturnType<World['cart']['save']>,towers?:ReturnType<World['lights']['save']>,earth?:ReturnType<World['digging']['save']>,dayMinutes?:number,db?:ReturnType<Work['db']['save']>,supplies?:SupplySave,layout?:ReturnType<PlanPage['save']>,dates?:(string|null)[],commands?:ReturnType<CrewOrders['saveCommands']>,ladder?:ReturnType<Ladder['save']>,boxes?:ReturnType<Work['boxes']['save']>,gang?:1|2,pipes?:ReturnType<Work['pvc']['save']>,selected?:number,low?:boolean,crew?:number,owners?:number[],sprayJobs?:CrewOrders['sprayJobs'],finishedLines?:CrewOrders['finishedLines'],autoSpray?:boolean,mixer?:ReturnType<World["station"]["save"]>,hammer?:number[],observe?:boolean,guided?:boolean,films?:(number[]|null)[],plan:Plan,jobs:Job[],fixings:ReturnType<Work['fixings']['serialize']>,paint:Stroke[],chips:[number,number,number,number][],damage:Edits[],headers?:ReturnType<World['headerDamage']>,portions:number,removed:number,tool:string,pose:number[]}
 const set=(key:string,value:string)=>{if(el(key).textContent!==value)el(key).textContent=value}
 const hide=(id:string,value:boolean)=>{const node=el(id);if(node.hidden!==value)node.hidden=value}
 const when=(id:string,f:(e:MouseEvent)=>void)=>{el(id).onclick=f}
@@ -111,7 +115,23 @@ async function main(){
   const look=mountLookBar(world,()=>{
     if(settingsOpen())world.site.update(0,world.time,world.camera)
   })
-  const report=(msg:string)=>{if(!msg)return;set('message',msg);el('message').hidden=false;messageTime=1.6}
+  const report=(msg:string)=>{if(!msg)return;pictogram(el('message'),actionImage(msg),msg);el('message').hidden=false;messageTime=1.6}
+  for(const button of document.querySelectorAll('#hud button'))button.removeAttribute('title')
+  for(const [id,image,label] of [
+    ['ladderRotate','rotate','Rotate'],['ladderBack','cancel','Cancel'],['climbAction','climb','Climb ladder'],
+    ['observe','use','Pick up tools'],['returnSite','site','Back to site'],['jump','jump','Jump'],['crouch','crouch','Crouch']
+  ])pictogram(el(id),image,label)
+  world.digging.sound=()=>{if(!simulatingAway&&!document.hidden)sound.effect('shovel')}
+  world.cart.report=report
+  world.cart.sound=world.digging.sound
+  const soilHint=document.createElement('span')
+  soilHint.id='soilHint';soilHint.hidden=true
+  el('siteActions').prepend(soilHint)
+  const siteClock=document.createElement('time')
+  siteClock.id='siteClock'
+  siteClock.title='Site time · change in Settings'
+  el('dock').append(siteClock)
+  const skim=new FreeTrowel(world)
   const work=new Work(world,report,id=>{if(!simulatingAway&&!document.hidden)sound.effect(id)})
   world.rig.pipeMotion.onSnip=()=>sound.effect('cutter')
   const orders=new CrewOrders(work)
@@ -129,6 +149,7 @@ async function main(){
   const paper=el('crewPlan')
   const soundKey=slot+'.sound'
   try{sound.enabled=localStorage.getItem(soundKey)!=='off'}catch{}
+  const pointer=new SitePointer(input,()=>clipboardLook.active)
   const clipboardLook=new ClipboardLook(el('scene'),input,()=>readingClipboard()&&!paper.hidden)
   const clipboard=new ClipboardTool(paper,clipboardLook)
   clipboard.sound(sound.enabled)
@@ -202,7 +223,7 @@ async function main(){
     else if(button.hasAttribute('data-toggle-shift'))toggleShift(e)
     else if(button.hasAttribute('data-mute'))setSound(!sound.enabled)
   })
-  const mouseKey=slot+'.keepMouse'
+  const mouseKey=slot+'.confinePointer'
   try{input.autoLock=localStorage.getItem(mouseKey)!=='off'}catch{}
   let disposeEditor:(()=>void)|undefined
   // A visit never writes the shift slot. Keep a separate in-memory snapshot
@@ -214,7 +235,7 @@ async function main(){
     if(s?.v===1&&!checkPlan(s.plan)&&s.damage.length===s.plan.walls.length&&s.jobs.length===s.plan.outlets.length&&s.pose.every(Number.isFinite)&&!!s.plan.finished===house)saves.set(house,s)
   }catch{}
   function capture():Save{
-    return {v:1,db:work.db.save(),supplies:world.supplies?.save(),layout:sheet.save(),dates:schedule.save(),commands:orders.saveCommands(),ladder:ladder.save(),boxes:work.boxes.save(),gang:work.boxes.gang,pipes:work.pvc.save(),observe,selected:work.selected,low:input.low,crew:world.crewSize,owners:[...orders.owners],sprayJobs:orders.sprayJobs,finishedLines:orders.finishedLines,autoSpray:orders.autoSpray,mixer:world.station.save(),hammer:[work.blade,work.roll,work.tilt,+work.pointed],guided:work.guided,films:work.jobs.map((_,i)=>work.beds.get(i)?.save()??null),plan:world.plan,portions:world.station.servings,damage:world.walls.map(w=>w.body.serialize()),paint:work.paint,fixings:work.fixings.serialize(),chips:world.coat.chips,jobs:work.jobs,removed:work.removed,tool:work.tool,pose:ladder.savePose()}
+    return {v:1,skim:skim.save(),cart:world.cart.save(),towers:world.lights.save(),earth:world.digging.save(),dayMinutes:world.dayMinutes,db:work.db.save(),supplies:world.supplies?.save(),layout:sheet.save(),dates:schedule.save(),commands:orders.saveCommands(),ladder:ladder.save(),boxes:work.boxes.save(),gang:work.boxes.gang,pipes:work.pvc.save(),observe,selected:work.selected,low:input.low,crew:world.crewSize,owners:[...orders.owners],sprayJobs:orders.sprayJobs,finishedLines:orders.finishedLines,autoSpray:orders.autoSpray,mixer:world.station.save(),hammer:[work.blade,work.roll,work.tilt,+work.pointed,+work.poll],guided:work.guided,films:work.jobs.map((_,i)=>work.beds.get(i)?.save()??null),plan:world.plan,portions:world.station.servings,damage:world.walls.map(w=>w.body.serialize()),headers:world.headerDamage(),paint:work.paint,fixings:work.fixings.serialize(),chips:world.coat.chips,jobs:work.jobs,removed:work.removed,tool:work.tool,pose:ladder.savePose()}
   }
   function save(){
     const house=!!world.plan.finished
@@ -229,11 +250,14 @@ async function main(){
     planner.reset()
     work.fixings.reset()
     world.crewSize=s?.crew??(plan.finished?0:world.plan.finished?1:world.crewSize)
-    world.load(plan,s?.damage,s?.supplies)
+    if(s)world.dayMinutes=dayLength(s.dayMinutes)
+    world.load(plan,s?.damage,s?.supplies,s?.earth,s?.cart,s?.headers)
+    world.lights.restore(s?.towers)
     work.fixings.restore(world.walls,s?.fixings)
     for(const chip of s?.chips??[])world.coat.chip(...chip)
     work.guided=s?.guided??false
     work.reset(s?.jobs,s?.paint,s?.removed,s?.films)
+    skim.reset(s?.skim)
     work.db.restore(s?.db)
     schedule.reset(s?.dates)
     sheet.reset(s?.layout)
@@ -247,6 +271,8 @@ async function main(){
     if(s?.mixer)world.station.restore(s.mixer)
     orders.restoreCommands(s?.commands)
     if(s?.selected!==undefined&&work.jobs[s.selected]){work.selected=s.selected;work.drawGuide()}
+    work.poll=!!s?.hammer?.[4]
+    work.strikeTime=-1
     const [blade,roll,tilt,pointed]=s?.hammer??[.05,0,0,0]
     Object.assign(work,{blade,roll,tilt,pointed:!!pointed})
     input.low=s?.low??false;p.crouch=+input.low;el('crouch').classList.toggle('on',input.low)
@@ -259,7 +285,7 @@ async function main(){
   }
   async function switchRoom(gesture?:MouseEvent){
     if(mode==='transition')return
-    if(work.settling){play(gesture);report('Finish the mortar throw before switching rooms');return}
+    if(work.settling){play(gesture);report(world.digging.busy||world.digging.climbing?'Finish moving soil first':'Finish the mortar throw before switching rooms');return}
     const house=!!world.plan.finished
     visits.set(house,structuredClone(capture()))
     const back=visits.get(!house)
@@ -353,8 +379,11 @@ async function main(){
     el('home').hidden=m!=='home'
     el('home').inert=m!=='home'
     el('editor').hidden=m!=='editor'
+    const inWindow=m!=='play'&&shift!=='home'&&(onSite||m==='transition'||m==='editor')
+    pointer.show(inWindow||m==='watch',m==='watch')
     if(m!=='play'){
-      input.unlock();input.clear();p.cancelJump();work.cancel();work.boxes.show(null)
+      if(m!=='watch'&&(!inWindow||!input.locked))input.unlock()
+      input.clear();p.cancelJump();work.cancel();work.boxes.show(null)
       if(!liveSettings()||document.hidden)sound.stop()
     }
     syncLayout()
@@ -468,7 +497,7 @@ async function main(){
     const board=el('crewPlan')
     board.classList.add('cp-settings')
     board.innerHTML=settingsPage({
-      fromHome,paused:shift==='paused',sun:world.plan.sun,sensitivity:input.sensitivity,desktopMouse:input.desktopMouse,
+      fromHome,paused:shift==='paused',sun:world.plan.sun,dayMinutes:world.dayMinutes,sensitivity:input.sensitivity,desktopMouse:input.desktopMouse,
       autoLock:input.autoLock,ultra:world.ultra,aimDot,guided:work.guided,sound:sound.enabled,
       roomLabel:roomLabel(),observe,finished:!!world.plan.finished
     })
@@ -479,7 +508,11 @@ async function main(){
       const h=(e.target as HTMLInputElement).valueAsNumber
       world.plan.sun=h;set('hour',fmt(h));world.site.setSun(h)
     }
-    el('sun').onchange=()=>world.site.update(0,world.time,world.camera)
+    el('sun').onchange=()=>{
+      world.site.update(.2,world.time,world.camera)
+      if(frozenShift())world.draw()
+    }
+    el('dayLength').onchange=e=>{world.dayMinutes=dayLength(Number((e.target as HTMLSelectElement).value))}
     el('sensitivity').oninput=e=>{
       input.sensitivity=(e.target as HTMLInputElement).valueAsNumber
       set('sensitivityValue',input.sensitivity.toFixed(2)+'×')
@@ -490,6 +523,7 @@ async function main(){
     el('volume').onchange=e=>setSound((e.target as HTMLInputElement).checked)
     el('lockMouse').onchange=e=>{
       input.autoLock=(e.target as HTMLInputElement).checked
+      if(!input.autoLock)input.unlock()
       try{localStorage.setItem(mouseKey,input.autoLock?'on':'off')}catch{}
     }
     if(fromHome){when('back',home);return}
@@ -521,9 +555,11 @@ async function main(){
     <div class="cp-body sp-help" tabindex="0"><div class="sp-shortcuts">${[
       ['Walk / run','WASD · Shift'],['Look','Mouse · arrow keys'],['Lock / free mouse','M'],['Visual guides','H'],['Put tools away','I'],['Crouch / jump','C · Space'],
       ['Vault / step onto ladder','Forward + Space'],['Fold / position / climb down','Y'],['Open straight ahead','Hold Y'],['Rotate ladder','Wheel · R / Shift + R'],['Place / cancel','Click or Y / Right click'],
-      ['Pick up / drop','E'],['Rotate load','R · wheel'],['Use tool','Left hold or E'],['Toolbox · cycle tools','Q · wheel'],['Work schedule · crew','Tab · Shift + Q'],['Clipboard · Work / Crew / Plan','Q / E / G'],['Look over clipboard','Right-drag'],['Spray · 1G / 2G / DB-01','3 then N'],['Hide / show controls','U'],['Original / Canyon','K'],['Find work point','T'],['Next tool for job','X'],
-      ['Adjust tool','R · [ ] · , .'],['Flat / point chisel','Z'],['Settings','Esc'],['Pause / resume','P'],['Fullscreen','F']
+      ['Pick up / drop','E'],['Shovel · dig / throw','B · click or E'],['Rotate load','R · wheel'],['Use tool','Left hold or E'],['Toolbox · cycle tools','Q · wheel'],['Work schedule · crew','Tab · Shift + Q'],['Clipboard · Work / Crew / Plan','Q / E / G'],['Look over clipboard','Right-drag'],['Spray · 1G / 2G / DB-01','3 then N'],['Hide / show controls','U'],['Original / Canyon','K'],['Find work point','T'],['Next tool for job','X'],
+      ['Brick hammer · flip head','O · right click or R'],['Mixer · start / stop','Aim at switch · click or E'],['Pour into parked barrow','Hold wheel · click or E'],['Tip wheelbarrow','While pushing · hold left click'],['Box · change size · snap beside a box','5 · R'],['Adjust tool','R · [ ] · , .'],['Flat / point chisel','Z'],['Settings','Esc'],['Pause / resume','P'],['Fullscreen','F']
     ].map(a=>'<div>'+a[0]+'<kbd>'+a[1]+'</kbd></div>').join('')}</div>
+    <p>Press B for the shovel. Aim the yellow ring at soil and use once to dig. Aim the green arc where you want the soil, then use again to throw. Jump to climb out with your load.</p>
+    <p>Settings lets you set the time and day length. At dusk the crew pauses work to set up battery lights inside and around the house. Each worker returns to their orders afterwards.</p>
     <p>Aim at a brick, the bundle of pipes, the conduit coil or the tool bag and press E or tap Pick up. Look down to lower the load. Press E or tap Drop to release it. Turn long pipes to clear doorways.</p>
     <p>Face a low wall and jump while moving forward to vault. Face the aluminium steps and tap Y to carry them. Place them on clear floor, then move forward and jump to climb. Walk off to descend.</p>
     <p>During play, Q opens the toolbox. Select a tool to inspect it. Drag to rotate, right-drag or Shift-drag to pan and scroll to zoom at the pointer. On touchscreens, use two fingers to move or pinch. R resets the view. Enter equips the tool.</p>
@@ -538,9 +574,10 @@ async function main(){
     <p>Press L for PVC. Click a box or a chase end, then the other end on the same face. A box can also fit over a loose pipe end. Aim for 32 mm depth along its full width. R cancels the start or lifts the pipe under the crosshair.</p>
     <p>For floor PVC, open a vertical chase from each box to the slab. Press L, then N for Floor PVC or N twice for Crew PVC. Click two boxes. Repeat from the middle box to continue the run. The apprentice cuts the stock, bends it and connects the bottom entries.</p>
     <p>Finished house is optional. Switch rooms on the Settings clipboard. Use Save shift in each room to keep your work after a reload.</p>
-    <p>On supported desktops, starting or resuming play keeps the mouse in the game by default. M toggles mouse lock. Esc opens Settings while work continues. Press P to pause and P again to resume. On the clipboard the same key keeps your current page open. Back to site returns to play. Turn off Keep mouse in game there to start with a free cursor. Hold Alt to reposition a free cursor. Left click or E works at the crosshair.</p>
+    <p>On desktop, the mouse stays in the game and moves an on-screen pointer on the clipboard and toolbox. M releases it. Esc releases the mouse and opens Settings during play. Press P to pause and P again to resume. On the clipboard the same key keeps your current page open. Back to site returns to play. Turn off Keep mouse in game there to start with a free cursor. Click the site to lock again if prompted. Hold Alt to reposition a free cursor. Left click or E works at the crosshair.</p>
     <p>On touch, walk with the left pad. Drag the view to look. Hold USE and slide to work. Open the clipboard, turn to Work and tap Find work point to turn to the next task. Tap Adjust to rotate the hammer bit or hold it to swap bits.</p>
-    <p>Shovel sand into the mixer, then add cement from the open sack. Add water with the hose and collect the mixed mortar with the trowel.</p>
+    <p>The yellow wheelbarrow is outside the front doorway. Aim at it and press E to lift the handles. Push with W/S, turn with the mouse or A/D, hold Shift to run and press E to park. A hard turn can tip a heavy load. Press E to right the cart. Use the shovel on spilled mortar and again on the tray to return it. Aim into the parked cart and click with the trowel to scoop a portion into your pail.</p>
+    <p>Click the green switch to start the mixer or the red switch to stop it. E on the switch also works. Shovel in sand, then cement from the open sack. Water from the hose starts the four-second mix. Use the trowel to collect the mortar.</p>
     </div><footer><button id="return" class="cp-primary">Back</button></footer>`
     board.hidden=false
     const back=()=>{
@@ -696,11 +733,13 @@ async function main(){
     else when('plan',()=>edit())
   }
   function equip(id:string){
+    if(world.cart.driving||world.cart.busy)return
     const i=tools.findIndex(t=>t[0]===id);if(i<0)return
     input.cancelUse()
     observe=false;work.equip(id)
   }
   function handsAvailable(){
+    if(world.cart.driving||world.cart.busy){report('Finish moving the wheelbarrow first');return false}
     if(world.supplies?.held){report('Drop the load first');return false}
     if(!ladder.busy&&!work.casting)return true
     report(ladder.busy?'Put the ladder down first':'Finish the mortar throw first')
@@ -746,26 +785,72 @@ async function main(){
   }
   function actionHint(id:string,label:string){
     hide(id,!label)
-    if(label)set(id+'Label',label)
+    if(label)pictogram(el(id),actionImage(label),label)
+  }
+  function mixerTarget(){
+    const target=world.station.control(world.ray.ray,world.stationLimit)
+    if(target==='drum'&&!world.station.paused&&['shovel','trowel','hose'].includes(work.tool))return
+    return target
+  }
+  let wheelPointer=-1,climbTap=false
+  function switchMixer(target:'start'|'stop'|'drum'|'wheel'){
+    if(target!=='wheel')input.cancelUse()
+    work.cancel()
+    work.strikeTime=-1
+    const issue=world.station.operate(target)
+    if(issue){input.cancelUse();report(issue)}
   }
   function handleSupply(){
     const items=world.supplies
-    if(!items||mode!=='play'||planner.active||ladder.busy||work.casting||input.held)return false
-    if(items.held)items.drop()
-    else if(!items.pick(world.camera))return false
+    if(world.station.handling)return true
+    if(mode!=='play'||planner.active||ladder.busy||work.casting||input.held||world.cart.busy)return false
+    if(items?.held)items.drop()
+    else if(world.cart.interact())observe=false
+    else if(!items?.pick(world.camera)){
+      const target=mixerTarget()
+      if(!target||target==='wheel')return false
+      switchMixer(target)
+      return true
+    }
     input.cancelUse()
     work.cancel()
     return true
   }
   input.interact=handleSupply
-  input.releaseLoad=()=>!!world.supplies?.held&&handleSupply()
-  when('propAction',handleSupply)
+  input.flipHammer=()=>{if(work.tool==='mason'&&!observe&&!ladder.busy&&!world.station.handling&&!world.supplies?.held&&!world.cart.driving)key('KeyR')}
+  input.releaseLoad=()=>(world.cart.driving||!!world.supplies?.held)&&handleSupply()
+  const propAction=el('propAction')
+  const tipAction=el('tipAction')
+  pictogram(tipAction,'tip','Hold to lift handles and pour')
+  let tipPointer=-1
+  tipAction.onpointerdown=e=>{
+    if(e.button!==0||mode!=='play'||!world.cart.driving)return
+    e.preventDefault()
+    if(e.isTrusted)tipAction.setPointerCapture(e.pointerId)
+    tipPointer=e.pointerId
+  }
+  tipAction.onpointerup=tipAction.onpointercancel=tipAction.onlostpointercapture=e=>{
+    if(e.pointerId===tipPointer)tipPointer=-1
+  }
+  window.addEventListener('blur',()=>{tipPointer=-1})
+  propAction.onpointerdown=e=>{
+    if(e.button!==0||propAction.dataset.icon!=='wheel'||mode!=='play')return
+    e.preventDefault()
+    if(e.isTrusted)propAction.setPointerCapture(e.pointerId)
+    wheelPointer=e.pointerId
+    switchMixer('wheel')
+  }
+  propAction.onpointerup=propAction.onpointercancel=propAction.onlostpointercapture=()=>{wheelPointer=-1}
+  when('propAction',()=>{if(propAction.dataset.icon!=='wheel')handleSupply()})
+  when('climbAction',()=>{if(mode==='play'&&ladder.canClimb)climbTap=true})
   input.placingLadder=()=>ladder.preview
   when('ladderRotate',()=>key('KeyR'))
   when('ladderBack',()=>key('CancelLadder'))
   function key(code:string){
     if(planner.active&&!['Cancel','KeyC','KeyR','KeyF'].includes(code))return
+    if(world.station.handling&&!['KeyP','KeyF','KeyU','Cancel'].includes(code))return
     if(code==='KeyK'){look.toggle();return}
+    if(world.cart.driving&&!['KeyP','KeyF','KeyU','Cancel'].includes(code))return
     if(world.supplies?.held){
       if(code==='KeyR'||code==='Next'||code==='Prev'){
         const reverse=input.keys.has('ShiftLeft')||input.keys.has('ShiftRight')
@@ -810,6 +895,7 @@ async function main(){
       case 'KeyZ':if(!observe&&work.tool==='hammer')work.pointed=!work.pointed;break
       case 'KeyR':
         if(observe)break
+        if(work.tool==='mason'){if(work.strikeTime<0){work.poll=!work.poll;report(work.poll?'Square face':'Chisel edge')}break}
         if(work.tool==='box'){report(work.changeBox());break}
         if(work.tool==='pvc'||(work.freePipe&&work.pvc.start)){report(work.pvc.adjust(work.contact));break}
         if(work.tool==='hammer'){work.roll=(work.roll+Math.PI/4)%Math.PI}
@@ -830,39 +916,72 @@ async function main(){
   }
   function hud(dt:number){
     const t=work.tool
-    const carrying=!!world.supplies?.held
+    const cart=world.cart,carrying=cart.driving||!!world.supplies?.held
     el('siteActions').classList.toggle('touchLoad',carrying&&!hideDock)
-    set('use',carrying?'Drop':'Use')
-    set('adjust',carrying?'Rotate':'Adjust')
+    const dig=world.digging,shovel=t==='shovel'&&!carrying&&!observe&&!planner.active&&!ladder.busy
+    pictogram(el('use'),cart.driving?'park':carrying?'drop':shovel&&dig.loaded?'throw':'use',cart.driving?'Park':carrying?'Drop':shovel&&dig.loaded?'Throw':'Use')
+    const pit=dig.inPit&&!carrying&&!ladder.busy
+    const hint=mode==='play'&&!hideDock?(cart.driving?cart.hint:shovel?cart.hint||dig.hint:'')+(pit&&!dig.climbing?(shovel?' · ':'')+'Jump to climb out':''):''
+    const paste=t==='trowel'&&mode==='play'&&!hideDock?skim.hint:''
+    soilHint.hidden=!hint&&!paste
+    if(paste)pictogram(soilHint,paste,paste==='spread'?'Spread mortar':'Scoop mortar')
+    if(hint){
+      const aligned=cart.driving&&cart.aligned
+      pictogram(soilHint,aligned?'done':actionImage(hint),aligned?'Tray under mixer':hint)
+    }
+    soilHint.classList.toggle('throw',shovel&&dig.loaded)
+    input.driving=cart.driving
+    tipAction.hidden=!cart.driving||mode!=='play'
+    if(tipAction.hidden)tipPointer=-1
+    tipAction.classList.toggle('lifting',cart.lift>0)
+    if(!cart.driving)input.runPointer=-1
+    hide('jump',cart.driving);hide('crouch',cart.driving)
+    pictogram(el('adjust'),cart.driving?'run':carrying?'rotate':t==='mason'?'hammer':t==='box'?work.boxGang===1?'double':'single':'adjust',
+      cart.driving?'Hold to run':carrying?'Rotate':t==='mason'?'Flip':t==='box'?'1G / 2G':'Adjust')
     hide('paintMode',carrying||planner.active||t!=='spray'||mode!=='play'||observe)
     hide('floorMode',carrying||planner.active||t!=='pvc'||mode!=='play'||observe)
     if(t==='pvc'){
       const mode=work.pvc.mode
-      set('floorLabel',mode==='wall'?'Wall PVC':mode==='floor'?'Floor PVC':'Crew PVC')
+      pictogram(el('floorMode'),mode,mode==='wall'?'Wall PVC':mode==='floor'?'Floor PVC':'Crew PVC')
       const button=el('floorMode'),pressed=String(mode!=='wall')
       if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed)
     }
     if(t==='spray'){
-      set('paintLabel',work.sprayMode===3?'DB-01 · 11 cm':work.sprayMode?work.sprayMode+'G box':'Mark box')
+      pictogram(el('paintMode'),['mark','single','double','panel'][work.sprayMode],work.sprayMode===3?'DB-01 · 11 cm':work.sprayMode?work.sprayMode+'G box':'Mark box')
       const pressed=String(!!work.sprayMode)
       if(el('paintMode').getAttribute('aria-pressed')!==pressed)el('paintMode').setAttribute('aria-pressed',pressed)
     }
     hide('observe',planner.active||!observe||mode!=='play')
     hide('returnSite',planner.active||!observe||!world.plan.finished||mode!=='play')
-    hide('reticle',!planner.aiming&&(mode!=='play'||!aimDot||observe||hideDock))
+    hide('reticle',!planner.aiming&&(mode!=='play'||!aimDot&&!shovel&&t!=='trowel'||observe||hideDock))
     hide('charge',!work.charge)
     if(work.charge)(el('charge').lastElementChild as HTMLElement).style.left=(100*work.charge)+'%'
     if(messageTime>0&&(messageTime-=dt)<=0)el('message').hidden=true
     crewClock-=dt
     if(dt&&crewClock>0)return
     crewClock=.15
+    const timeLabel=fmt(world.plan.sun)
+    const lights=world.lights
+    const stamp=timeLabel+(lights.settingUp?' · Lights '+lights.count+'/'+lights.total:'')
+    if(siteClock.textContent!==stamp){
+      siteClock.textContent=stamp;siteClock.dateTime=timeLabel
+      siteClock.classList.toggle('night',world.plan.sun<6||world.plan.sun>=18)
+    }
     if(planner.active)planner.refresh()
+    if(mode==='settings'&&world.dayMinutes){
+      const slider=el('sun') as HTMLInputElement
+      if(!slider.matches(':active')){
+        set('hour',fmt(world.plan.sun))
+        slider.valueAsNumber=world.plan.sun
+      }
+    }
     if(mode==='assign')updateRoster()
     if(mode==='details'){if(sheet.active)sheet.update();else schedule.update()}
   }
   const waterTip=new T.Vector3()
   function updateSite(dt:number,spray:T.Vector3|null=null,aim:Aim|null=null,other:WaterImpact|null=null){
     work.afterPose()
+    world.advanceDay(dt)
     orders.update(dt)
     world.water.update(dt,world.rig.tipWorld(waterTip),spray,aim,other)
     world.waterTargets.update(dt,world.water.drip)
@@ -894,7 +1013,7 @@ async function main(){
     const f=input.axis('KeyW','KeyS')+input.padY,r=input.axis('KeyD','KeyA')+input.padX
     const grounded=p.grounded,foot=p.footfall,x0=p.x,z0=p.z
     const count=Math.ceil(dt*120)
-    const sprint=input.keys.has('ShiftLeft')||input.keys.has('ShiftRight')
+    const sprint=input.keys.has('ShiftLeft')||input.keys.has('ShiftRight')||input.driving&&input.runPointer!==-1
     input.checkLadderHold(performance.now())
     if(ladder.preview&&input.pressed){
       input.cancelUse()
@@ -902,27 +1021,43 @@ async function main(){
     }
     const wasBusy=ladder.busy
     const load=world.supplies?.held
-    const assisted=ladder.advance(dt,f,r,input.jump&&!load&&!work.casting,input.low,id=>sound.effect(id))
+    const cart=world.cart
+    const driving=cart.drive(dt,f,r,sprint,mode==='play'&&(input.held||tipPointer!==-1))
+    const climbing=!driving&&world.digging.climb(dt,input.jump&&!ladder.busy&&!load&&!work.casting&&!cart.busy)
+    const assisted=driving||climbing||world.station.handling||ladder.advance(dt,climbTap?1:f,climbTap?0:r,(input.jump||climbTap)&&!load&&!work.casting,input.low,id=>sound.effect(id))
+    climbTap=false
     if(!wasBusy&&ladder.busy){work.cancel();input.cancelUse();observe=false}
     if(!assisted)for(let i=0;i<count;i++)p.step(dt/count,f,r,sprint&&!load,input.low,i===0&&input.jump,world.plan,world.site.solids,(x,z)=>world.site.ground(x,z))
+    if(driving&&foot!==p.footfall)sound.effect('step')
     if(!assisted&&p.grounded){
       if(!grounded)sound.effect('land')
       else if(foot!==p.footfall)sound.effect('step')
     }
-    world.view()
+    world.view(work.tool==='shovel')
     ladder.update(dt)
     if(planner.targeting&&input.pressed){
       input.cancelUse()
       planner.confirmTarget()
     }
-    if(mode==='play')hide('siteActions',planner.active||hideDock&&!ladder.showingFrame&&!load)
+    if(mode==='play')hide('siteActions',planner.active||hideDock&&!ladder.showingFrame&&!load&&!driving)
     const reading=readingClipboard()
     const holding=reading||mode==='play'&&clipboard.finishing&&!input.held&&!input.pressed&&!ladder.busy
-    world.showGrip=!!load&&mode==='play'&&!holding
-    const handsBusy=!!load||observe||ladder.busy||holding||mode==='inventory'
-    const inspect=handsBusy&&!work.casting
-    const hose=!handsBusy&&work.tool==='hose'
+    world.showGrip=(!!load||driving)&&mode==='play'&&!holding
+    const station=world.station
+    if(station.turning&&(mode!=='play'||!input.held&&wheelPointer===-1))station.releaseWheel()
+    const notice=station.animateControls(dt)
+    if(notice)report(notice)
+    let handsBusy=driving||climbing||!!load||observe||ladder.busy||holding||mode==='inventory'||station.handling
+    let inspect=handsBusy&&!work.casting
+    let hose=!handsBusy&&work.tool==='hose'
     let a=inspect?null:world.aim(hose)
+    if(!inspect&&input.pressed&&!work.casting&&!cart.busy&&!planner.active){
+      const target=mixerTarget()
+      if(target){
+        switchMixer(target)
+        handsBusy=inspect=true;hose=false;a=null
+      }
+    }
     let spray:T.Vector3|null=null
     let other=null
     if(hose&&(input.held||input.pressed)&&work.cooldown<=dt){
@@ -935,18 +1070,30 @@ async function main(){
       // earlier floor hit shields the masonry from the spray completely.
       if(a&&(floor<a.distance||ray.origin.distanceTo(spray)<a.distance-.002))a=null
     }
-    if(mode==='play'&&!planner.active&&(!hideDock||ladder.showingFrame||load)){
-      const ready=!work.casting&&!input.held&&!input.pressed&&!input.released
-      const target=!load&&ready&&!ladder.busy&&world.supplies?.target(world.camera)
-      actionHint('propAction',load?'Drop '+load.name.toLowerCase():target?'Pick up '+target.name.toLowerCase():'')
-      actionHint('ladderAction',!load&&!target&&(ready||ladder.carrying)?ladder.hint:'')
+    if(mode==='play'&&!planner.active&&(!hideDock||ladder.showingFrame||load||driving)){
+      const ready=!work.casting&&!station.handling&&!input.held&&!input.pressed&&!input.released
+      const cartHint=driving||!load&&ready&&!ladder.busy&&cart.target(world.camera)?cart.label():''
+      const target=!cartHint&&!load&&ready&&!ladder.busy&&world.supplies?.target(world.camera)
+      const machine=ready&&!load&&!target&&!cartHint&&!ladder.busy&&!driving&&mixerTarget()
+      const motor=machine==='wheel'?'Turn wheel':machine==='stop'||machine==='drum'&&world.station.motorOn?'Stop mixer':
+        world.station.paused?'Resume mixer':world.station.motorOn?'Mixer on':'Start mixer'
+      actionHint('propAction',station.turning?'Turn wheel':cartHint||(load?'Drop '+load.name.toLowerCase():target?'Pick up '+target.name.toLowerCase():machine?motor:''))
+      propAction.classList.toggle('aligned',(driving||machine==='wheel'||station.turning)&&cart.aligned)
+      hide('climbAction',!!cartHint||!!load||!!target||!!machine||!ready||driving||input.low||!ladder.canClimb)
+      actionHint('ladderAction',!cartHint&&!load&&!target&&!machine&&(ready||ladder.carrying)?ladder.hint:'')
       hide('ladderRotate',!ladder.preview&&!load)
       hide('ladderBack',!ladder.preview)
       el('ladderAction').classList.toggle('blocked',ladder.blocked)
     }
+    const dig=world.digging
+    if(inspect||work.tool!=='shovel')dig.cancel()
     if(!inspect)work.sense(a,dt,input.held)
     else{work.contact=null;work.reach='';world.barrier=null}
-    const power=work.tool==='hammer'||work.tool==='grinder'||work.tool==='drill'||work.tool==='driver'
+    const free=skim.update(dt,mode==='play'&&!inspect&&!planner.active&&!cart.busy&&!work.casting&&work.tool==='trowel',a,input.held,input.pressed)
+    if(free&&input.pressed)work.cancel()
+    if(hideDock||work.tool==='shovel'&&cart.hint)dig.hideGuide()
+    if(work.tool==='mason'){if(handsBusy)work.strikeTime=-1;else work.swing(dt,input.held||input.pressed)}
+    const power=work.tool==='mason'||work.tool==='hammer'||work.tool==='grinder'||work.tool==='drill'||work.tool==='driver'
     const trigger=power&&!handsBusy&&work.cooldown<=dt&&(input.held||input.pressed)
     // Measure the resolved travel, including sliding along a wall. Keys and
     // motor velocity can both indicate motion while pinned against a post.
@@ -954,19 +1101,27 @@ async function main(){
     const dx=(p.x-x0)*scale,dz=(p.z-z0)*scale,c=Math.cos(p.yaw),sn=Math.sin(p.yaw)
     const moving=Math.hypot(dx,dz),lateral=dx*c-dz*sn,forward=-dx*sn-dz*c
     const cabinet=work.dbTarget
-    const pose=(use:boolean)=>world.rig.update(dt,{cutPipe:work.cutPipe,bendPipe:work.bendPipe,seat:work.pvc.seat,sand:world.station.loaded,wallDistance:a?.distance,wallYaw:a?.wall.spec.yaw,tool:work.tool==='box'&&cabinet?'db':work.tool,contactPose:work.hammer,moving,stride:p.stride,lateral,forward,crouch:p.crouch,use,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:cabinet?work.db.angle(cabinet):work.active.angle,flick:work.flick,windup:work.windup,loaded:work.loaded,placed:cabinet?cabinet.placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
+    const pose=(use:boolean)=>world.rig.update(dt,{strikeTime:work.strikeTime,poll:work.poll,cutPipe:work.cutPipe,bendPipe:work.bendPipe,seat:work.pvc.seat,grain:cart.busy||cart.carrying?'mortar':dig.selected?'soil':world.station.cementLoad?'cement':'sand',
+      scoop:cart.dipping,sand:world.station.loaded||dig.carrying||cart.carrying,soil:dig.selected||cart.busy||cart.carrying||!!world.station.blade,
+      pit:work.tool==='shovel'?dig.pit:undefined,
+      soilPoint:dig.activePoint??cart.pointOfUse??world.station.blade?.point,dig:dig.digging||cart.digging||world.station.digging,cast:dig.cast,tipOut:dig.tipAt(dt)||cart.tipping,wallDistance:a?.distance,wallYaw:a?.wall.spec.yaw,tool:work.tool==='box'&&cabinet?'db':work.tool,contactPose:work.hammer,moving,stride:p.stride,lateral,forward,crouch:p.crouch,use,pulse:work.pulse,distance:a?.distance??world.barrier?.distance??Infinity,time:world.time,charge:work.charge,grounded:p.grounded,roll:work.roll,tilt:work.tilt,bladeWidth:work.blade,pointed:work.pointed,sprayColor:work.spray,level:cabinet?work.db.angle(cabinet):work.active.angle,flick:work.flick,windup:work.windup,skim:skim.pose,paste:skim.fill,loaded:skim.fill===undefined?work.loaded&&(work.aimed>=0||!!cabinet||work.casting||work.flick>=0):skim.fill>0,placed:cabinet?cabinet.placed:work.freeBox?!!work.boxes.over:work.active.placed,gang:work.boxGang})
     // Power tools settle against the scene before any cut or fixing can
     // modify geometry. A released bit can keep spinning without doing work.
     if(!inspect&&power)pose(trigger)
-    work.update(dt,!handsBusy&&input.held,!handsBusy&&input.pressed,!handsBusy&&input.released,!power||world.rig.atSurface)
+    work.update(dt,!free&&!handsBusy&&input.held,!free&&!handsBusy&&input.pressed,!free&&!handsBusy&&input.released,!power||world.rig.atSurface)
     if(!inspect&&!power)pose(work.working||(!observe&&work.cooldown<=0&&(input.held||input.pressed)))
     if(handsBusy){work.boxes.show(null);work.guides.visible=false;world.rig.group.visible=!holding&&ladder.busy&&!ladder.showingFrame}
     updateSite(dt,spray,a,other)
-    if(!document.hidden)sound.update(dt,trigger||work.working?work.tool:'',world.station.running,p,orders,work.working)
+    if(station.handling&&mode==='play')world.rig.operateMixer(station.handTarget(waterTip),station.turning,station.grip)
+    if(!document.hidden)sound.update(dt,trigger||work.working?work.tool:'',world.station.motorOn,p,orders,work.working)
     input.consume();hud(dt)
     if(mode==='play'&&!planner.active&&work.done&&!ended&&sheet.dispatchedComplete)finish()
     const wallEye=sheet.inspection
     world.render(dt,wallEye)
+    if(world.brickImpact&&!document.hidden){
+      sound.effect('brick',world.brickImpact)
+      sound.effect('crumble',world.brickImpact*.85)
+    }
     const impact=world.supplies?.impact
     if(impact&&!document.hidden)sound.effect(impact.kind,impact.gain)
     if(holding&&!wallEye)clipboard.render(world,dt,reading)
@@ -981,6 +1136,47 @@ async function main(){
   when('fold',play)
   when('observe',()=>{observe=false;input.clear()})
   when('switchRoom',switchRoom);when('returnSite',switchRoom)
+  let watch:Awaited<ReturnType<typeof import('./watch/player')['startWatch']>>|undefined
+  async function watchRoom(gesture?:MouseEvent){
+    if(mode!=='home')return
+    const url=new URL(location.href)
+    url.searchParams.set('watch','living-room')
+    // An already entered site can have unsaved orders and even a moving
+    // load. Retain the live scene in its tab, including all transient state.
+    if(entered||world.plan.finished){
+      window.open(url,'_blank','noopener')
+      return
+    }
+    const wasOn=sound.enabled
+    if(gesture)sound.unlock()
+    change('transition')
+    // The loading stage precedes Watch. Reserve the original click
+    // while it still counts as a browser user gesture.
+    if(gesture){pointer.show(true,true);input.enterPlay(gesture)}
+    set('loadText','Preparing the living room…')
+    hide('load',false)
+    try{
+      const [{startWatch}]=await Promise.all([import('./watch/player'),showStage()])
+      watch=await startWatch(world,sound,()=>{
+        watch=undefined;sound.enabled=wasOn
+        if(new URL(location.href).searchParams.has('watch')){
+          for(const key of ['watch','t','view','paused','as'])url.searchParams.delete(key)
+          history.replaceState(null,'',url)
+        }
+        home()
+      },manual)
+      change('watch')
+      for(const id of ['load','paintMode','floorMode','returnSite','observe','charge','message'])hide(id,true)
+      if(!manual&&input.autoLock&&!input.locked){
+        // A directly opened Watch tab has no user gesture until the
+        // viewer interacts with its controls.
+        document.querySelector('.watch-look')?.parentElement?.addEventListener('click',e=>{
+          if(mode==='watch'&&e.isTrusted&&e instanceof MouseEvent)input.enterPlay(e)
+        },{once:true})
+      }
+    }catch(error){failure(error)}
+  }
+  when('watchRoom',e=>void watchRoom(e))
   when('begin',play);when('resume',e=>{
     const saved=saves.get(!!world.plan.finished)
     if(saved)load(saved.plan,structuredClone(saved),true,e)
@@ -1100,9 +1296,11 @@ async function main(){
   el('load').hidden=true
   performance.mark('site-ready')
 
-  const state=()=>({mode,loosePVC:world.offcuts.state(),paused:readingClipboard()&&shift==='paused',siteTime:world.time,workDates:schedule.save(),roomPlan:sheet.state(),observe,ladder:ladder.save(),ladderPhase:ladder.phase,ladderAngle:ladder.degrees,ladderBlocked:ladder.blocked,mouseLocked:input.locked,apprentices:orders.status().map(s=>({...s,name:apprenticeNames[s.id],commands:orders.commands(s.id)})),bentStock:orders.bentStock,orderPanel:planner.active,owners:orders.owners,sprayMode:work.sprayMode,autoSpray:orders.autoSpray,sprayPending:orders.pendingSpray,sprayJobs:orders.sprayJobs.map(({id,owner,wall,back,cursor,points,ends,stamp,pipeId})=>({id,owner,wall,back,cursor,total:points.length/2,ends,stamp,pipeId})),carrying:world.supplies?.held?.name,supplies:world.supplies?.save(),controlsHidden:hideDock,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,distribution:work.db.save(),freeBoxes:work.boxes.save(),boxGang:work.boxGang,pvcMode:work.pvc.mode,freePVC:work.pvc.pipes.map(p=>({id:p.id,floor:!!p.floor,crew:p.crew,secured:p.secured,links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:world.station.save(),wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,...graphicsInfo(world.renderer),waterBackend:world.water.waterBackend,waterSteps:world.water.waterSteps,frames:frames.slice(-60)}})
-  Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
-  if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,ladder,input,step,load,sound,clipboard,toolCase,schedule,state}})
+  const shiftState=()=>({mode,skim:skim.state(),cart:world.cart.state(),towers:world.lights.state(),soil:world.digging.state(),clock:{...world.site.lighting,time:fmt(world.plan.sun),hour:world.plan.sun,dayMinutes:world.dayMinutes},loosePVC:world.offcuts.state(),paused:readingClipboard()&&shift==='paused',siteTime:world.time,workDates:schedule.save(),roomPlan:sheet.state(),observe,ladder:ladder.save(),ladderPhase:ladder.phase,ladderAngle:ladder.degrees,ladderBlocked:ladder.blocked,mouseLocked:input.locked,menuPointer:pointer.active,needsCapture:input.needsClick,apprentices:orders.status().map(s=>({...s,name:apprenticeNames[s.id],commands:orders.commands(s.id)})),bentStock:orders.bentStock,orderPanel:planner.active,owners:orders.owners,sprayMode:work.sprayMode,autoSpray:orders.autoSpray,sprayPending:orders.pendingSpray,sprayJobs:orders.sprayJobs.map(({id,owner,wall,back,cursor,points,ends,stamp,pipeId})=>({id,owner,wall,back,cursor,total:points.length/2,ends,stamp,pipeId})),carrying:world.cart.driving?'Wheelbarrow':world.supplies?.held?.name,supplies:world.supplies?.save(),controlsHidden:hideDock,house:!!world.plan.finished,site:world.plan.name,axes:'metres, +Y up, -Z initial forward',player:{x:p.x,y:p.y,z:p.z,yaw:p.yaw,pitch:p.pitch,grounded:p.grounded,crouch:p.crouch},tool:work.tool,handHammer:work.tool==='mason'?{face:work.poll?'square':'chisel',swing:work.strikeTime}:undefined,using:work.working,feedback:work.readout(),aim:work.contact?.local.toArray(),wall:work.contact?.wall.spec.id,workPoint:work.selected,casting:work.casting,mortarLitres:work.jobs.map((_,i)=>work.beds.get(i)?.litres??0),stage:work.stage,task:steps[work.stage],clear:work.fit,chases:work.runs.map(r=>({fraction:r.fraction,minDepth:r.min})),jobs:work.jobs,removed:work.removed,marks:work.paint.length,distribution:work.db.save(),freeBoxes:work.boxes.save(),boxGang:work.boxGang,pvcMode:work.pvc.mode,freePVC:work.pvc.pipes.map(p=>({id:p.id,floor:!!p.floor,crew:p.crew,secured:p.secured,links:p.links,wall:p.wall.spec.id,back:p.back,length:p.length,start:p.path[0].toArray(),end:p.path.at(-1)!.toArray()})),pipeStart:work.pvc.start?.point.toArray(),station:world.station.save(),wallCount:world.walls.length,graphics:{quality:world.ultra?'Ultra':'Standard',drawingBuffer:[world.renderer.domElement.width,world.renderer.domElement.height],shadowSize:world.site.shadowSize,...graphicsInfo(world.renderer),waterBackend:world.water.waterBackend,waterSteps:world.water.waterSteps,frames:frames.slice(-60)}})
+  const state=()=>watch?.state()??shiftState()
+  Object.assign(window,{render_game_to_text:()=>JSON.stringify(state()),advanceTime:(ms:number)=>{if(watch){watch.advance(ms);return}for(let i=0;i<Math.ceil(ms*60/1000);i++)step(1/60)}})
+  if(import.meta.env.DEV&&location.search.includes('inspect=1'))Object.assign(window,{siteTest:{world,work,orders,ladder,input,step,load,sound,clipboard,toolCase,schedule,state,get watch(){return watch}}})
+  if(new URLSearchParams(location.search).get('watch')==='living-room')await watchRoom()
   if(bench)void bench.sample(world,work,input,orders).catch(e=>console.error('firstUse error',String(e)))
   function loop(){
     frameId=0

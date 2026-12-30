@@ -2,6 +2,7 @@ import * as T from 'three'
 import {boxUV,wear} from './stock-wear'
 import {cutBlock} from './clay-scrap'
 import {SlabShade} from './slab-shade'
+import {stockRack} from './villa'
 import {stockLength} from './pvc-stock'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { SiteKit, sequence, type Point, type Solid } from './site-kit'
@@ -79,8 +80,8 @@ export class Dressing {
   // Reuse loaded wall scans (including their mip chains). The walls own
   // them, so disconnect the references before disposing this kit.
   matchMasonry(wall?:T.MeshStandardMaterial[]){
-    this.skin.bumpMap=this.skin.map=wall?.[0]?.map??null
-    this.skin.bumpScale=.00145
+    this.skin.map=wall?.[0]?.map??null
+    this.skin.normalMap=wall?.[0]?.normalMap??null
     this.core.map=wall?.[1]?.map??null
     this.core.normalMap=wall?.[1]?.normalMap??null
     this.core.normalScale.set(.66,.66)
@@ -89,7 +90,7 @@ export class Dressing {
   readonly solids: Solid[] = this.kit.solids
   readonly supplies:Supply[]=[]
 
-  constructor(scene: T.Scene) {
+  constructor(scene: T.Scene,villa=false) {
     const k = this.kit, random = sequence(935)
     const plastic = k.material('Cut PVC, tape and rubber', 0xffffff, .48)
     const worn = k.material('Work bag · dusty canvas and webbing', 0xffffff, .91)
@@ -120,6 +121,13 @@ export class Dressing {
         root.add(mesh)
       }
       k.root.add(root)
+      if(villa){
+        if(kind==='pipes'){
+          root.position.set(stockRack.x,root.position.y,stockRack.z)
+          solid.yaw=root.rotation.y=stockRack.yaw
+        }else {root.position.x+=2;root.position.z-=1.39}
+        solid.x=root.position.x;solid.z=root.position.z
+      }
       solid.movable=true
       this.solids.push(solid)
       const shadow=new SlabShade(kind==='coil'?25:1)

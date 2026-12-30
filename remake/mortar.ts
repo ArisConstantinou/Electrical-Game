@@ -101,7 +101,7 @@ const rounded=(a:number,b:number,r:number)=>{
   return min(a,b)-.25*k*k/r
 }
 
-export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14']){
+export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'],coupled=0){
   const h=widthOf(o)*500,seed=1337+Math.round(o.x*244+o.y*511+o.wall*917)
   // The case and knockout labels are in the same local frame, including
   // when the whole assembly is rotated onto the rear face.
@@ -139,6 +139,10 @@ export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'
   for(let j=1;j<rows-1;j++)for(let i=1;i<cols-1;i++){
     const k=j*cols+i,x=(i-nx)*dx,y=(j-ny)*dx,r=distance[k]
     if(r < -4||r>54)continue
+    // Share the 16 mm joint. The next case needs an open front, and the
+    // paired collars displace mortar below the thin trowelled skin.
+    const shared=!!(coupled&(x<0?1:2))
+    if(shared&&abs(x)>h+9)continue
     const g=field(x/15,y/13,seed),grit=field(x/4,y/4,seed+7)
     const scatter=3*g+1.6*grit
     const irregular=16+4.4*field(x/29,y/26,seed+12)+scatter
@@ -175,7 +179,8 @@ export function bedding(o:Outlet,read:DepthReader,ports:readonly string[]=['T14'
       const top=rounded(side,shoulder,7)
       const solid=rounded(rounded(face-z+rough*.52,top,9),z+34+2*lump,6)
       const hole=paired<21?min(channel,hypot(paired,z+18.5)-11.3-depthAllowance):channel
-      const throat=rounded(solid,hole+.38*grain,4)
+      const collar=shared&&abs(x)>h-2?hypot(abs(y)-17,z+18.5)-10.5:50
+      const throat=rounded(solid,min(hole,collar)+.38*grain,4)
       density[k+layer*n]=rounded(throat,r+.46,2.2)
     }
   }

@@ -1,3 +1,5 @@
+import {headerPlans} from './villa'
+import type {Earth,GroundTile} from './earth'
 import * as T from 'three'
 import R from '@dimforge/rapier3d-compat'
 import {shadeSupply,type Supply} from './dressing'
@@ -17,7 +19,12 @@ export const prepareSupplies=()=>init??=R.init()
 // Positions and dimensions are metres, masses are approximate kg. A held
 // body stays dynamic. Only the player's hand target ignores obstructions.
 export class Supplies {
-  private sim=new R.World({x:0,y:-gravity,z:0})
+  readonly masonry=new Map<number,R.Collider[]>()
+  readonly groundContacts=new Set<R.Collider>()
+  afterStep?:()=>void
+  falling=false
+  readonly sim=new R.World({x:0,y:-gravity,z:0})
+  private field=new Map<number,R.Collider>()
   private objects:Item[]=[]
   private obstacles=new Map<Solid,Obstacle>()
   private player:R.RigidBody
@@ -37,19 +44,21 @@ export class Supplies {
   impact?:{kind:Supply['kind'],gain:number}
 
   constructor(items:Supply[],plan:Plan,private solids:Solid[],private ground:(x:number,z:number)=>number,
-    terrain?:T.Object3D,save?:SupplySave,structure:T.Object3D[]=[]){
+    terrain?:T.Object3D,save?:SupplySave,structure:T.Object3D[]=[],earth?:Earth){
     const sim=this.sim
     sim.timestep=tick
     sim.numSolverIterations=8
     sim.integrationParameters.allowedLinearError=.00025
     const box=(x:number,y:number,z:number,w:number,h:number,d:number,angle=0)=>{
-      sim.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z).setRotation(yaw(angle)).setFriction(.73))
+      return sim.createCollider(R.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z).setRotation(yaw(angle)).setFriction(.73))
     }
-    box(0,-.12,0,10,.24,8)
+    this.groundContacts.add(box(0,-.12,0,10,.24,8))
     box(0,2.93,0,10,.26,8)
-    if(terrain instanceof T.Mesh&&terrain.geometry.index){
+    if(earth){
+      for(const tile of earth.collisionTiles())this.replaceGround(tile)
+    }else if(terrain instanceof T.Mesh&&terrain.geometry.index){
       const g=terrain.geometry
-      sim.createCollider(R.ColliderDesc.trimesh(g.attributes.position.array,new Uint32Array(g.index.array)).setFriction(.87))
+      this.groundContacts.add(sim.createCollider(R.ColliderDesc.trimesh(g.attributes.position.array,new Uint32Array(g.index.array)).setFriction(.87)))
     }
     // Structural batches keep per-member bounds in site coordinates. Catch
     // the projecting sill, lintels and beams, leaving doorways open.
@@ -63,7 +72,10 @@ export class Supplies {
       }
     }
     for(const w of plan.walls){
-      box(w.x-Math.sin(w.yaw)*w.depth/2,w.height/2,w.z-Math.cos(w.yaw)*w.depth/2,w.width,w.height,w.depth,w.yaw)
+      this.masonry.set(w.id,[box(w.x-Math.sin(w.yaw)*w.depth/2,w.height/2,w.z-Math.cos(w.yaw)*w.depth/2,w.width,w.height,w.depth,w.yaw)])
+    }
+    for(const {spec:w,base} of headerPlans(plan)){
+      this.masonry.set(w.id,[box(w.x-Math.sin(w.yaw)*w.depth/2,base+w.height/2,w.z-Math.cos(w.yaw)*w.depth/2,w.width,w.height,w.depth,w.yaw)])
     }
     for(const s of solids){
       if(s.movable||s.platform||s.bearing==='deck')continue
@@ -80,6 +92,17 @@ export class Supplies {
     }
     sim.updateSceneQueries()
   }
+  replaceGround({key,position,index}:GroundTile){
+    const previous=this.field.get(key)
+    if(previous){
+      this.groundContacts.delete(previous)
+      this.sim.removeCollider(previous,true)
+    }
+    const next=this.sim.createCollider(R.ColliderDesc.trimesh(position,index).setFriction(.87))
+    this.groundContacts.add(next)
+    this.field.set(key,next)
+    if(previous)this.dirty=true
+  }
   dispose(){this.sim.free()}
 
   private create(s:Supply,pose?:number[]):Item{
@@ -87,7 +110,7 @@ export class Supplies {
     s.solid.held=false
     const home=root.position.clone(),orientation=root.quaternion.clone()
     const saved=Array.isArray(pose)&&pose.length===13&&pose.every(Number.isFinite)&&
-      Math.max(Math.abs(pose[0]),Math.abs(pose[2]))<=26&&Math.abs(pose[1])<20&&
+      Math.max(Math.abs(pose[0]),Math.abs(pose[2]))<=26&&Math.abs(pose[1]-this.ground(pose[0],pose[2]))<20&&
       Math.abs(Math.hypot(...pose.slice(3,7))-1)<.01&&pose.slice(7).every(n=>Math.abs(n)<40)
     if(saved){
       root.position.fromArray(pose)
@@ -228,16 +251,16 @@ export class Supplies {
     for(const entry of this.obstacles.values())entry.seen=false
     for(const s of this.solids){
       const deck=s.platform||s.bearing==='deck'
-      if(!deck&&!worker(s))continue
+      if(!deck&&!s.tower&&!worker(s))continue
       // Rapier stores each target in f32. Breathing and stance easing can
       // continue below that precision for seconds after a worker stops.
-      const x=Math.fround(s.x),y=Math.fround(s.top-(deck?.013:.75)),z=Math.fround(s.z)
+      const x=Math.fround(s.x),y=Math.fround(s.top-(deck?.013:s.tower?1.095:.75)),z=Math.fround(s.z)
       const angle=deck?s.yaw??0:0
       let entry=this.obstacles.get(s)
       if(!entry){
         // Temporary decks and workers enter and leave the site at runtime.
         const body=this.sim.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(s.x,y,s.z))
-        this.sim.createCollider(deck?R.ColliderDesc.cuboid(.2575,.013,.1555):R.ColliderDesc.capsule(.54,.18),body)
+        this.sim.createCollider(deck?R.ColliderDesc.cuboid(.2575,.013,.1555):s.tower?R.ColliderDesc.cylinder(1.095,.178):R.ColliderDesc.capsule(.54,.18),body)
         entry={body,seen:true,x,y,z,angle}
         this.obstacles.set(s,entry)
         if(deck)body.setNextKinematicRotation(yaw(angle))
@@ -286,7 +309,7 @@ export class Supplies {
     // Nothing in this isolated Rapier world can wake the sleeping loads
     // until a player, worker, platform or grip changes. Consume the ticks
     // even while idle, so the first move never has to catch up.
-    if(!changedActors&&!this.held&&!this.dirty&&last.x===p.x&&last.y===p.y&&last.z===p.z&&
+    if(!this.falling&&!changedActors&&!this.held&&!this.dirty&&last.x===p.x&&last.y===p.y&&last.z===p.z&&
        this.lastCrouch===p.crouch&&this.objects.every(item=>item.body.isSleeping())){
       this.time-=steps*tick
       return false
@@ -305,6 +328,7 @@ export class Supplies {
       }
       if(this.held)this.guide(p)
       this.sim.step()
+      this.afterStep?.()
       this.time-=tick
     }
     for(const item of this.objects){

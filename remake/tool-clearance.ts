@@ -30,7 +30,7 @@ export function cells(g:BufferGeometry){
   return out
 }
 
-type Surface=Pick<Wall,'spec'|'root'|'frontAt'|'pipeDepth'|'boxDepth'|'dbDepth'> & {body?:Wall['body']}
+type Surface=Pick<Wall,'overhead'|'spec'|'root'|'frontAt'|'pipeDepth'|'boxDepth'|'dbDepth'> & {body?:Wall['body']}
 type Face={wall:Surface,local:Matrix4,box:Box3,pivot:Vector3}
 type Prop={solid:Solid,local:Matrix4,world:Matrix4,box:Box3,bounds:Box3,yaw?:number}
 const axes=['x','y','z'] as const
@@ -205,15 +205,21 @@ export class ToolClearance{
         box:new Box3(v(-width/2,0,-depth),v(width/2,height,0))}
     })
     this.obstacles=[]
+    this.stockpiles.clear()
     this.batches.length=0
     this.bendFaces.length=0
     this.props=[]
     this.activeProps.length=0
     for(const s of solids){
       if(s.movable)this.props.push({solid:s,local:new Matrix4(),world:new Matrix4(),box:new Box3(),bounds:new Box3()})
-      else this.obstacles.push(new Box3(v(s.x-s.w/2,s.base??0,s.z-s.d/2),v(s.x+s.w/2,s.top,s.z+s.d/2)))
+      else{
+        const box=new Box3(v(s.x-s.w/2,s.base??0,s.z-s.d/2),v(s.x+s.w/2,s.top,s.z+s.d/2))
+        this.obstacles.push(box)
+        if(s.stockpile)this.stockpiles.add(box)
+      }
     }
-    for(const mesh of structure)for(const {box} of (mesh.userData.pieces??[]) as PieceBounds[]){
+    for(const mesh of structure)for(const {box,section} of (mesh.userData.pieces??[]) as PieceBounds[]){
+      if(section==='lintel')this.lintels.add(box)
       if(!box.isEmpty())this.obstacles.push(box)
     }
     // Consecutive pieces of the fixed structure often belong to one
@@ -223,6 +229,15 @@ export class ToolClearance{
       for(const box of boxes)bounds.union(box)
       this.batches.push({bounds,boxes})
     }
+  }
+
+  // A replay replaces the loose supplies with its own staged equipment.
+  // Leave the actual site solids, fixed structure and masonry untouched.
+  suspendMovables(){
+    const saved=this.props,empty:Prop[]=[]
+    this.props=empty
+    this.activeProps.length=0
+    return ()=>{if(this.props===empty)this.props=saved}
   }
 
   // Only the broad phase uses a world AABB. A diagonal three-metre
@@ -270,8 +285,8 @@ export class ToolClearance{
   // At a jamb the closest separating face can be the end of the wall.
   // Always move to the eye side, including when a short tool is entirely
   // beyond a thin partition after a quick turn.
-  private separate(box:Box3,face?:Face|Prop,front=box.max.z,back=box.min.z){
-    const {min,max}=this.bounds
+  private separate(box:Box3,face?:Face|Prop,front=box.max.z,back=box.min.z,bounds=this.bounds){
+    const {min,max}=bounds
     const eye=this.eye
     if(min.x>box.max.x||max.x<box.min.x||min.y>box.max.y||max.y<box.min.y)return
     if(min.z>front||max.z<back){
@@ -303,7 +318,14 @@ export class ToolClearance{
     const leading=back?box.min.z-limits.max.z:limits.min.z
     if(leading>.048)return
     // A crosswise approach sees the finite thickness of the return.
-    if(this.eye.z>=box.min.z&&this.eye.z<=0){
+    const side=this.eye.x>=0?1:-1
+    const outside=side*this.eye.x-box.max.x
+    const span=outside+box.max.x-(side>0?limits.min.x:-limits.max.x)
+    const zAtEnd=outside>0&&span>0?this.eye.z+((limits.min.z+limits.max.z)*.5-this.eye.z)*outside/span:this.eye.z
+    // The powered bit already resolves individual probe contacts on
+    // this return. A second box correction dislodges it on every flute.
+    if(hammer&&outside>0&&zAtEnd>=box.min.z&&zAtEnd<=0)return
+    if(this.eye.z>=box.min.z&&this.eye.z<=0||outside>0&&span>0&&zAtEnd>=box.min.z&&zAtEnd<=0){
       if(this.eye.x>=box.min.x&&this.eye.x<=box.max.x){
         this.separate(box,face,.012,box.min.z-.012)
         return
@@ -317,7 +339,17 @@ export class ToolClearance{
         for(const b of cells(mesh.geometry)){
           const part=transformBounds(this.sample,b,this.matrix).translate(this.shift)
           if(part.min.z>.012||part.max.z<box.min.z-.012||part.max.y<0||part.min.y>box.max.y)continue
-          overlap=Math.max(overlap,(sign>0?box.max.x-part.min.x:part.max.x-box.min.x)+margin)
+          const into=(sign>0?box.max.x-part.min.x:part.max.x-box.min.x)+margin
+          if(into<=overlap)continue
+          let depth=0
+          const field=wall.body?.field
+          if(field?.changes.size&&part.max.z<=0&&part.min.z>=box.min.z){
+            depth=Infinity
+            for(const y of [part.min.y,(part.min.y+part.max.y)*.5,part.max.y])
+              for(const z of [part.min.z,(part.min.z+part.max.z)*.5,part.max.z])
+                depth=Math.min(depth,field.endDepth(sign,y,z))
+          }
+          overlap=Math.max(overlap,into-depth)
         }
       }
       if(overlap>this.best){
@@ -329,7 +361,7 @@ export class ToolClearance{
     // HammerContact already samples the actual chisel edge and shaft
     // against both sides of the damaged wall. Avoid a second plane at
     // the mouth of a chase that would push the chisel off its backing.
-    if(hammer&&this.eye.x>=box.min.x&&this.eye.x<=box.max.x&&this.eye.y>=0&&this.eye.y<=box.max.y)return
+    if(hammer&&this.eye.x>=box.min.x&&this.eye.x<=box.max.x&&(this.eye.y>=0||wall.overhead)&&this.eye.y<=box.max.y)return
     let deepest=0
     for(const mesh of this.meshes){
       this.matrix.multiplyMatrices(local,mesh.matrixWorld)
@@ -546,8 +578,19 @@ export class ToolClearance{
 
   private inverse=new Matrix4()
   private actorEye=v()
+  private stockpiles=new Set<Box3>()
+  private lintels=new WeakSet<Box3>()
+  // A diagonal chisel can clear a thin flange while the empty corner
+  // of the tool's combined bounds still overlaps it. Use the same
+  // per-part bounds as the wall contact pass for these narrow members.
+  private lintelTest(box:Box3){
+    for(const mesh of this.meshes)for(const cell of cells(mesh.geometry)){
+      const part=transformBounds(this.sample,cell,mesh.matrixWorld).translate(this.shift)
+      if(part.intersectsBox(box))this.separate(box,undefined,box.max.z,box.min.z,part)
+    }
+  }
   resolve(root:Object3D,camera:Object3D,cuttingFace?:Wall,keepAim=0,
-          hands:readonly GloveHull[]=[],installWall?:number){
+          hands:readonly GloveHull[]=[],installWall?:number,cuttingSoil=false,openTray?:Solid){
     if(!root.visible&&!hands.length||!this.walls.length&&!this.obstacles.length&&!this.props.length&&!this.ground)return 0
     root.updateWorldMatrix(true,true)
     this.meshes.length=0
@@ -571,7 +614,7 @@ export class ToolClearance{
         this.origin.add(this.move)
       }
       const floorStart=this.best
-      if(this.ground&&this.meshes.length){
+      if(this.ground&&this.meshes.length&&!cuttingSoil){
         const {min,max}=this.bounds
         if(stock){
           const n=Math.max(1,Math.ceil(half*2/.06))
@@ -580,7 +623,10 @@ export class ToolClearance{
         if(this.best>floorStart)this.correction.set(0,this.best,0)
       }
       for(const box of this.obstacles){
-        if(this.bounds.intersectsBox(box)&&(!stock||Math.abs(this.stockHit(box,tubeRadius))<=half))this.separate(box)
+        if(cuttingSoil&&this.stockpiles.has(box))continue
+        if(!this.bounds.intersectsBox(box))continue
+        if(!stock&&this.lintels.has(box))this.lintelTest(box)
+        else if(!stock||Math.abs(this.stockHit(box,tubeRadius))<=half)this.separate(box)
       }
       this.worldBounds.copy(this.bounds)
       for(const prop of props){
@@ -590,7 +636,8 @@ export class ToolClearance{
         this.eye.copy(this.actorEye).applyMatrix4(local)
         this.shift.copy(this.move).applyMatrix4(local).sub(this.normal.setFromMatrixPosition(local))
         if(hands.length)this.fingerTest(hands,prop)
-        if(!tool)continue
+        // The dipping blade may enter the hollow tray. The glove, adjacent rails and every other obstacle remain solid.
+        if(!tool||prop.solid===openTray)continue
         if(stock){
           this.stockLine(root,stock,local)
           this.origin.add(this.shift)

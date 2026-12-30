@@ -26,8 +26,10 @@ export interface CrewPose {
   angle:number
   action:string
   pipe?:Vector3[]
+  pipeStock?:import('./pvc-stock').CutList
   inlet?:Vector3
   chisel?:Aim
+  traversing?:boolean
   ladderLead?:number
   ladderTop?:number
   wallReach?:number

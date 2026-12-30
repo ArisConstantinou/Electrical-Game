@@ -1,6 +1,14 @@
-import {textureLimit,type GameRenderer} from './graphics'
+import {Collapse} from './collapse'
+import {Barrow,type CartSave} from './barrow'
+import {SiteLights} from './site-lights'
+import {Digging} from './digging'
+import type {EarthSave} from './earth'
+import {advanceHour,defaultDay} from './daylight'
+import {isGPU,textureLimit,type GameRenderer} from './graphics'
+import {beginPoseFrame} from './site-buffers'
 import * as T from 'three'
-import {Masonry} from './masonry'
+import {LivePour} from './live-pour'
+import {Breakout,Masonry} from './masonry'
 import {wallSeed,type InitialWall} from './wall-sections'
 import {WallRay} from './wall-ray'
 import {Interior} from './interior'
@@ -19,8 +27,10 @@ import {Site} from './site'
 import {CanyonLook} from './canyon'
 import {WorkerRig} from './rig'
 import {structureHit,type Stop} from './contact'
+import {villaPlan,villaLayout,headerPlans} from './villa'
 import {Plan,Player,WallPlan,initialPlan,clamp} from './plan'
-export type Wall={spec:WallPlan,body:Masonry,root:T.Group,objects:T.Group,dbDepth?:(x:number,y:number,back:boolean)=>number,boxDepth?:(x:number,y:number,back:boolean)=>number,pipeDepth?:(x:number,y:number,back:boolean)=>number,frontAt?:(x:number,y:number)=>number}
+type HeaderDamage=Record<number,ReturnType<Masonry['serialize']>>
+export type Wall={overhead?:boolean,spec:WallPlan,body:Masonry,root:T.Group,objects:T.Group,dbDepth?:(x:number,y:number,back:boolean)=>number,boxDepth?:(x:number,y:number,back:boolean)=>number,pipeDepth?:(x:number,y:number,back:boolean)=>number,frontAt?:(x:number,y:number)=>number}
 export type Aim={wall:Wall,local:T.Vector3,world:T.Vector3,distance:number,back:boolean,render?:boolean,wettable?:boolean}
 export function disposeGroup(group:T.Object3D){
   group.traverse(m=>{if(m instanceof T.Mesh||m instanceof T.Line||m instanceof T.Points){
@@ -32,6 +42,7 @@ export function disposeGroup(group:T.Object3D){
 export class World{
   ultra=true
   barrier:Stop|null=null
+  stationLimit=Infinity
   private structure:T.Object3D[]=[]
   private readonly fixedAim={parts:null as T.Object3D[]|null,view:new T.Matrix4(),ray:new T.Ray(),cut:-1,hit:null as Stop|null}
   private readonly sight={
@@ -53,18 +64,31 @@ export class World{
   offcuts!:Offcuts
   physics!:Physics
   dressing?:Dressing
+  private debris?:Breakout
+  private collapse?:Collapse
   supplies?:Supplies
   showGrip=false
   private isWorker=(s:import('./plan').Solid)=>this.crew.isWorkerCollider(s)
+  digging:Digging
+  lights:SiteLights
+  cart:Barrow
   site:Site
   readonly canyon=new CanyonLook()
   rig:WorkerRig
   player=new Player()
-  plan:Plan=structuredClone(initialPlan)
+  plan:Plan=structuredClone(villaPlan)
   room?:SiteKit
   walls:Wall[]=[]
+  headers:Wall[]=[]
+  // All physical brickwork, including elevated runs that are neither
+  // floor obstacles nor destinations on the installation plan.
+  masonry:Wall[]=[]
+  headerDamage():HeaderDamage{
+    return Object.fromEntries(this.headers.map(w=>[w.spec.id,w.body.serialize()]))
+  }
   targets=new T.Group()
   time=0
+  dayMinutes=defaultDay
   ready!:Promise<unknown>
   static async open(renderer:GameRenderer,walls:()=>Promise<Map<number,InitialWall>>){
     const world=new World(renderer)
@@ -85,24 +109,32 @@ export class World{
     this.resize()
     window.addEventListener('resize',()=>this.resize())
     this.site=new Site(this.scene,this.renderer)
+    this.digging=new Digging(this)
+    this.lights=new SiteLights(this)
     this.rig=new WorkerRig(this.camera)
     this.rig.group.visible=false
     this.rig.pipeMotion.onOffcut=tip=>this.offcuts.detach(tip)
     this.station=new Station(this.scene)
+    this.cart=new Barrow(this)
+    this.station.pour=new LivePour(this.cart,this.scene)
     this.site.solids.push(...this.station.solids)
     this.water=new Water(this.scene)
     this.water.bindGround((x,z)=>this.site.ground(x,z),this.scene.getObjectByName('Cyprus · vineyard foothills'))
   }
-  load(plan:Plan,damage?:ReturnType<Masonry['serialize']>[],supplies?:SupplySave){
-    this.beginLoad(plan,supplies)
-    this.finishLoad(damage)
+  load(plan:Plan,damage?:ReturnType<Masonry['serialize']>[],supplies?:SupplySave,earth?:EarthSave,cart?:CartSave,headers?:HeaderDamage){
+    this.beginLoad(plan,supplies,earth,cart)
+    this.finishLoad(damage,undefined,headers)
   }
-  private beginLoad(plan:Plan,supplies?:SupplySave){
+  private beginLoad(plan:Plan,supplies?:SupplySave,earth?:EarthSave,cart?:CartSave){
+    this.lights.reset()
+    this.site.earth.restore(earth)
+    this.digging.reset(earth)
     this.waterTargets.dispose()
-    for(const w of this.walls){w.body.dispose();disposeGroup(w.root)}
+    this.debris?.reset()
+    this.collapse?.dispose()
+    for(const w of this.masonry){w.body.dispose();disposeGroup(w.root)}
     this.plan=structuredClone(plan)
     this.site.indoors=!!plan.finished
-    this.site.setSun(plan.sun)
     this.player.reset(this.plan)
     if(this.room){
       for(const b of this.room.solids){
@@ -131,7 +163,10 @@ export class World{
       this.site.solids.push(...this.room.solids)
       this.structure.push(...this.room.root.children.filter(o=>o.userData.pieces))
     }
-    this.station.moveTo(plan.finished?-1.85:0)
+    this.site.bindWindows(this.room?.root)
+    this.site.setSun(plan.sun)
+    const villa=villaLayout(plan)
+    this.station.moveTo(plan.finished?-1.85:villa?.72:0)
     this.water.reset(plan.walls)
     this.station.reset()
     this.crew?.dispose()
@@ -148,18 +183,23 @@ export class World{
       const w=plan.walls.find(w=>w.id===id),b=initialPlan.walls.find(w=>w.id===id)!
       return w&&w.x===b.x&&w.z===b.z&&w.yaw===b.yaw&&w.width===b.width&&w.height===b.height
     }
-    if(!plan.finished&&same(4)&&same(11)){
-      this.dressing=new Dressing(this.scene)
+    if(!plan.finished&&(villa||same(4)&&same(11))){
+      this.dressing=new Dressing(this.scene,villa)
       this.dressing.attachBodies(this.scene)
       this.site.solids.push(...this.dressing.solids)
       this.supplies=new Supplies(this.dressing.supplies,plan,this.site.solids,(x,z)=>this.site.ground(x,z),
-        this.scene.getObjectByName('Cyprus · vineyard foothills'),supplies,this.structure)
+        this.scene.getObjectByName('Cyprus · vineyard foothills'),supplies,this.structure,this.site.earth)
     }
+    this.cart.reset(cart)
     this.physics=new Physics(this.plan,this.site.solids,(x,z)=>this.site.ground(x,z))
+    this.site.earth.changed=tile=>{
+      this.supplies?.replaceGround(tile)
+      this.physics.revision++
+    }
     this.offcuts?.dispose()
     this.offcuts=new Offcuts(this.scene,this.physics.frame(),!!this.dressing)
   }
-  private finishLoad(damage?:ReturnType<Masonry['serialize']>[],prepared?:Map<number,InitialWall>){
+  private finishLoad(damage?:ReturnType<Masonry['serialize']>[],prepared?:Map<number,InitialWall>,headers?:HeaderDamage){
     const plan=this.plan
     this.crew=new Crew(this.scene,plan,this.site.solids,this.renderer)
     this.crew.setCount(this.crewSize)
@@ -183,21 +223,47 @@ export class World{
       this.targets.add(root);root.updateMatrixWorld(true)
       return {spec,root,body,objects,frontAt:(x:number,y:number)=>this.coat.frontAt(spec.id,x,y)}
     })
+    this.headers=headerPlans(plan).map(({spec,base})=>{
+      const root=new T.Group(),objects=new T.Group()
+      const body=new Masonry(spec.width,spec.height,spec.depth,wallSeed(spec.id),undefined,headers?.[spec.id])
+      body.contacts=this.physics.frame(spec,base)
+      root.name='Breakable infill '+spec.id
+      root.position.set(spec.x,base,spec.z)
+      root.rotation.y=spec.yaw
+      root.add(body.group,objects)
+      this.targets.add(root);root.updateMatrixWorld(true)
+      return {spec,root,body,objects,overhead:true}
+    })
+    this.masonry=this.walls.concat(this.headers)
+    const collapse=this.collapse=new Collapse(this.scene,this.masonry,this.supplies)
+    this.debris??=new Breakout(this.scene)
+    for(const w of this.masonry){
+      w.body.sharedDebris=this.debris
+      const strip=()=>{if(!w.overhead)this.coat.unsupported(w.spec.id,w.body.field)}
+      if(w.body.field.changes.size)strip()
+      // Recutting a seat must wake even rubble that has already settled.
+      const resync=(rows:Set<number>)=>collapse.sync(w,rows)
+      if(w.body.field.changes.size)w.body.onCut=resync
+      w.body.onFall=(pieces,rear,rows)=>{
+        w.body.onCut=resync
+        collapse.drop(w,pieces,rear,rows)
+        strip()
+      }
+    }
     this.dressing?.matchMasonry(this.walls[0]?.body.materials)
     this.waterTargets.reset(this.walls,this.coat.kit.root)
-    this.rig.clearance.bind(this.walls,this.structure,this.site.solids,(x,z)=>this.site.ground(x,z))
-    this.crew.space.bind(this.walls,this.structure,this.site.solids.filter(s=>s.top>1.8||s.movable))
-    const walls=this.walls.map(w=>w.body.group)
+    this.rig.clearance.bind(this.masonry,this.structure,this.site.solids,(x,z)=>this.site.ground(x,z))
+    this.crew.space.bind(this.masonry,this.structure,this.site.solids.filter(s=>s.top>1.8||s.movable))
+    const walls=this.masonry.map(w=>w.body.group)
     const shell=[this.interior.fixedRoot,...(this.dressing?[this.dressing.fixedRoot]:[])]
     // Both caches track the live world matrix. Keep carried loads out of
     // the static reflection capture, which has no per-object motion check.
     const cargo=this.dressing?.supplies.map(s=>s.root)??[]
-    this.site.depth.setGeometry(this.site.reflectionRoot,this.coat.kit.root,walls,[...shell,this.station.trackedCasters,...cargo])
-    this.ready=Promise.all([this.rig.ready,this.crew.ready,this.site.ready,this.interior.ready,...this.coat.kit.pending,...(this.room?.pending??[]),...this.walls.map(w=>w.body.ready)])
+    this.site.depth.setGeometry(this.site.reflectionRoot,this.coat.kit.root,walls,[...shell,this.station.trackedCasters,this.cart.root,...cargo])
+    this.ready=Promise.all([this.rig.ready,this.crew.ready,this.site.ready,this.interior.ready,...this.coat.kit.pending,...(this.room?.pending??[]),...this.masonry.map(w=>w.body.ready)])
     const planReady=this.plan
     this.ready=this.ready.then(assets=>{
       if(planReady===this.plan){
-        this.walls[0]?.body.prepareDebris()
         this.site.air.bind(this.scene)
         this.waterTargets.prepare([this.site.reflectionRoot,...shell,...cargo])
         this.water.prepare(this.renderer,this.scene,this.camera,
@@ -237,10 +303,32 @@ export class World{
     this.camera.lookAt(a?.40:.76,a?1.52:1.32,-2.62+Math.sin(t*.12)*.15)
     this.camera.updateMatrixWorld()
   }
-  view(){
+  private controlView=new T.Quaternion()
+  view(shovel=false){
     const p=this.player
     this.camera.position.set(p.x,p.eye,p.z)
     this.camera.rotation.set(p.pitch,p.yaw,0,'YXZ')
+    if(this.cart.dipping)this.cart.reach(this.camera)
+    else if(shovel&&this.station.blade)this.digging.lean(this.camera,this.station.blade.point,this.station.digging)
+    else if(shovel&&this.cart.digging)this.digging.lean(this.camera,this.cart.pointOfUse,this.cart.digging)
+    else this.digging.lean(this.camera)
+    if(this.cart.driving&&this.cart.lift){
+      const k=this.cart.lift
+      this.camera.position.y+=.087*k
+      this.camera.rotation.x=T.MathUtils.lerp(p.pitch,-.405+.52*(p.pitch+.685),k)
+    }
+    if(this.station.handling){
+      const target=this.station.handTarget(this.sight.point)
+      const distance=target.distanceTo(this.camera.position)
+      // Lean over the low chassis during the reach, then return to the
+      // player's stance. Keep the crank and the delivery lip in view.
+      const k=this.station.grip
+      this.camera.position.lerp(target,k*T.MathUtils.clamp(1-.72/distance,0,.54))
+      this.controlView.copy(this.camera.quaternion)
+      if(this.station.turning)this.station.pourView(target)
+      this.camera.lookAt(target)
+      this.camera.quaternion.slerp(this.controlView,1-k)
+    }
     // Rays need the inverse immediately. The rig updates once with the scene.
     this.camera.updateWorldMatrix(true,false)
     this.rig.shadowActive=true
@@ -250,12 +338,12 @@ export class World{
     const ray=this.ray,sight=this.sight
     ray.setFromCamera(sight.cursor,this.camera);ray.far=9
     let best:Aim|null=null
-    for(const wall of this.walls){
+    for(const wall of this.masonry){
       const hit=this.wallRay.hit(ray,wall.root)
       if(hit&&(!best||hit.distance<best.distance)){
         const local=wall.root.worldToLocal(hit.point.clone())
         const back=wall.root.worldToLocal(sight.point.copy(this.camera.position)).z< -wall.spec.depth/2
-        best={wall,local,world:hit.point,distance:hit.distance,back,wettable:hit.object.parent===wall.body.group}
+        best={wall,local,world:hit.point,distance:hit.distance,back,wettable:!wall.overhead&&hit.object.parent===wall.body.group}
         ray.far=hit.distance
       }
     }
@@ -279,7 +367,7 @@ export class World{
     }
     // For the hose, use the actual surface in front of this wall. A
     // movement collider can extend well beyond a ladder or a moving arm.
-    if(hose){this.barrier=null;return best}
+    if(hose){this.barrier=null;this.stationLimit=best?.distance??Infinity;return best}
     const cut=best?.distance??9
     const origin=this.camera.position
     // Only the immutable structural batches survive a repeated sight line.
@@ -294,6 +382,9 @@ export class World{
     }
     this.barrier=fixed.hit?{distance:fixed.hit.distance,normal:fixed.hit.normal.clone()}:null
     let stop=this.barrier?.distance??cut
+    // The station uses an oversized walking collider. Its controls are
+    // picked against the real drum and switch geometry inside that box.
+    this.stationLimit=stop
     for(const s of this.site.solids){
       if(s.held||Math.hypot(s.x-origin.x,s.z-origin.z)>cut+s.w+s.d)continue
       const box=sight.box
@@ -309,6 +400,7 @@ export class World{
         local.direction.applyQuaternion(turn)
       }
       const q=local.intersectBox(box,sight.point)
+      if(q&&!this.station.solids.includes(s))this.stationLimit=Math.min(this.stationLimit,q.distanceTo(local.origin))
       if(q&&q.distanceTo(local.origin)<stop-.012){
         const normal=new T.Vector3((q.x-s.x)/s.w,(q.y-box.min.y)/(s.top-box.min.y)-.5,(q.z-s.z)/s.d)
         const axis=Math.abs(normal.x)>.499?'x':Math.abs(normal.y)>.499?'y':'z'
@@ -326,22 +418,34 @@ export class World{
     if(this.barrier){ray.far=stop;return null}
     return best
   }
+  advanceDay(dt:number){
+    if(!this.dayMinutes)return
+    this.plan.sun=advanceHour(this.plan.sun,dt,this.dayMinutes)
+    this.site.tickSun(this.plan.sun)
+  }
+  get brickImpact(){return this.collapse?.impact??0}
   advance(dt:number){
+    if(this.collapse)this.collapse.impact=0
     this.time+=dt
+    this.digging.update(dt)
+    this.cart.idle(dt)
     this.crew.update(dt,this.camera.position)
     if(this.supplies?.update(dt,this.player,this.isWorker))this.crew.refreshProps()
+    this.collapse?.update(dt)
     this.physics.sync()
     this.offcuts.update(dt,this.player,this.crew.operators)
-    for(const w of this.walls)w.body.update(dt)
+    this.debris?.update(Math.min(dt,5))
   }
   render(dt:number,eye=this.camera){
     this.advance(dt)
     const item=this.supplies?.held
-    if(item&&this.showGrip)this.rig.holdProp(this.camera,item.root,item.kind,item.width,item.depth)
+    if(this.cart.driving&&this.showGrip)this.rig.holdBarrow(this.cart.root)
+    else if(item&&this.showGrip)this.rig.holdProp(this.camera,item.root,item.kind,item.width,item.depth)
     this.site.update(dt,this.time,eye)
     this.draw(eye)
   }
   draw(eye=this.camera){
+    if(isGPU(this.renderer))beginPoseFrame(this.renderer)
     this.rig.poseShadow(this.player)
     if(eye===this.camera)this.site.depth.drawView(eye)
     else this.crew.inspectWall(()=>this.site.depth.drawView(eye))

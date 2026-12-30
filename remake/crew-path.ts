@@ -1,3 +1,4 @@
+import type {Earth} from './earth'
 import type {Plan,Solid} from './plan'
 import type {CrewPose} from './crew-task'
 
@@ -5,7 +6,7 @@ export type GroundPoint={x:number,z:number}
 export type Traffic=GroundPoint&{r:number}
 export const gap=(a:GroundPoint,b:GroundPoint)=>Math.hypot(a.x-b.x,a.z-b.z)
 
-const dx=48,dz=38,width=2*dx+1,count=width*(2*dz+1)
+const dx=84,dz=74,width=2*dx+1,count=width*(2*dz+1)
 const centre=(x:number,z:number)=>(z+dz)*width+x+dx
 const point=(k:number)=>({x:(k%width-dx)*.1,z:(Math.floor(k/width)-dz)*.1})
 const moves=[-1,1,-width,width,-width-1,-width+1,width-1,width+1]
@@ -18,6 +19,9 @@ export class CrewPath {
   private fixedCount:number
   private props:Solid[]=[]
   private grid?:Uint8Array
+  private yard?:Earth
+  private terrainRevision=-1
+  private stands:Solid[]=[]
   private platform?:Solid
   private deckCos=1
   private deckSin=0
@@ -38,8 +42,8 @@ export class CrewPath {
   }
   private panel(b:Solid,i:number){
     const c=Math.cos(b.yaw??0),s=Math.sin(b.yaw??0),w=b.w/2,d=b.d/2
-    if(Math.abs(b.x)>5.4+Math.abs(c)*w+Math.abs(s)*d||
-       Math.abs(b.z)>4.4+Math.abs(s)*w+Math.abs(c)*d)return false
+    if(Math.abs(b.x)>8.9+Math.abs(c)*w+Math.abs(s)*d||
+       Math.abs(b.z)>7.9+Math.abs(s)*w+Math.abs(c)*d)return false
     const old=this.panels[i]
     if(!old||old.x!==b.x||old.z!==b.z||old.c!==c||old.s!==s||old.w!==w||old.d!==d){
       this.panels[i]={x:b.x,z:b.z,c,s,w,d,top:b.top}
@@ -49,11 +53,33 @@ export class CrewPath {
   }
   // Keep the worker's own collider and ladder out of the cached floor.
   // Moving an object in the player's hands leaves the open cells intact.
+  // Keep the normal work area on the slab. Open the perimeter for
+  // lighting runs, including the route back to a suspended job.
+  perimeter(yard?:Earth){
+    const revision=yard?.revision??-1
+    if(this.yard===yard&&this.terrainRevision===revision)return
+    this.yard=yard;this.terrainRevision=revision;this.grid=undefined
+  }
+  towers(stands:Solid[]){
+    this.stands=stands
+    this.refreshProps()
+  }
+  elevation(x:number,z:number){return this.yard?.height(x,z)??0}
+  private footing(x:number,z:number){
+    const ground=this.yard!
+    if(!ground.edited||Math.abs(x)<4.82&&Math.abs(z)<3.82)return true
+    for(let i=0;i<5;i++){
+      const d=ground.depth(x+(i===1?.225:i===2?-.225:0),z+(i===3?.225:i===4?-.225:0))
+      if(d>.105||d<-.165)return false
+    }
+    return true
+  }
   refreshProps(){
     let count=this.fixedCount
     for(const b of this.props){
       if(!b.held&&b.top>0&&(b.base??0)<1.8&&this.panel(b,count))count++
     }
+    for(const b of this.stands)if(this.panel(b,count))count++
     if(count!==this.panels.length)this.grid=undefined
     this.panels.length=count
   }
@@ -64,7 +90,9 @@ export class CrewPath {
     this.grid=undefined
   }
   open(x:number,z:number){
-    if(Math.abs(x)>4.70||Math.abs(z)>3.70)return false
+    if(this.yard){
+      if(Math.abs(x)>8.2||Math.abs(z)>7.2||!this.footing(x,z))return false
+    }else if(Math.abs(x)>4.70||Math.abs(z)>3.70)return false
     const deck=this.platform
     if(deck){
       const u=x-deck.x,v=z-deck.z,c=this.deckCos,s=this.deckSin
@@ -126,6 +154,10 @@ export class CrewPath {
   // Allow retreat from an initial overlap, never travel through it.
   clear(a:GroundPoint,b:GroundPoint,traffic:Traffic[]){
     const u=b.x-a.x,v=b.z-a.z,len=u*u+v*v
+    if(this.yard?.edited&&len>.012){
+      const samples=Math.ceil(Math.sqrt(len)/.10)
+      for(let i=1;i<samples;i++)if(!this.footing(a.x+u*i/samples,a.z+v*i/samples))return false
+    }
     for(const p of traffic){
       const x=p.x-a.x,z=p.z-a.z,along=x*u+z*v
       if(along<=0&&len>0)continue

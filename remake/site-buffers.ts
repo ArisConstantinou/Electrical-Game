@@ -24,6 +24,21 @@ type Backend={
 }
 type Palette={data:ArrayBufferView,buffer:object,users:number,frame:number}
 
+const lastPose=new WeakMap<object,number>()
+// Three r185 advances the WebGPU skeleton cache on animation frames.
+// A seek, a restored shift or two draws between those callbacks can
+// change both hands and the camera while the old bone palette is cached.
+// Give each new scene pose one frame. All its passes still share it.
+export function beginPoseFrame(renderer:object){
+  const r=renderer as {info:{frame:number},_nodes:{nodeFrame:{frameId:number,update():void}}}
+  const frame=r._nodes.nodeFrame
+  if(lastPose.get(renderer)===frame.frameId){
+    frame.update()
+    r.info.frame=frame.frameId
+  }
+  lastPose.set(renderer,frame.frameId)
+}
+
 // r185 resolves the skeleton reference for this draw before creating its
 // bindings. Keep the actual GPU resource local to one renderer and one
 // bone array, even when two workers share all their meshes and materials.

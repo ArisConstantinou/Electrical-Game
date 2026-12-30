@@ -3,6 +3,7 @@ import * as T from 'three'
 import {CrewPath,type GroundPoint} from '../remake/crew-path'
 import {initialPlan,finishedPlan} from '../remake/plan'
 import {Station} from '../remake/station'
+import {LivePour} from '../remake/live-pour'
 import {checkStationFinish} from './site-finish-cases'
 
 export function mixerCases(){
@@ -19,6 +20,21 @@ export function mixerCases(){
   }
   for(const plan of [initialPlan,finishedPlan]){
     s.moveTo(plan.finished?-1.85:0);s.reset()
+    const switchRay=(x:number,z:number)=>{
+      const position=new T.Vector3((plan.finished?-1.85:0)-1.66+x,.743,2.64+z)
+      const eye=position.clone().add(new T.Vector3(0,.84,-1))
+      return new T.Ray(eye,position.sub(eye).normalize())
+    }
+    assert.equal(s.control(switchRay(-.439,-.198)),'start')
+    assert.equal(s.control(switchRay(-.506,-.204)),'stop')
+    assert.equal(s.control(switchRay(-.439,-.198),.4),undefined)
+    s.power('start');s.update(5);reload()
+    assert.ok(s.motorOn&&s.save().angle!==0&&!s.save().ready&&s.supplyAction==='scoop')
+    s.power('stop')
+    const stopped=s.save().angle
+    s.update(1)
+    assert.equal(s.save().angle,stopped)
+    s.power('drum')
     const floor=new CrewPath(plan,s.solids)
     let feet:GroundPoint=plan.spawn
     assert.equal(s.servings,8)
@@ -29,7 +45,12 @@ export function mixerCases(){
       assert.ok(floor.open(p.x,p.z)&&floor.waypoint(feet,p,[]),'Unreachable '+action)
       feet=p
       if(action==='mix'){
-        s.update(2);reload();s.update(1.95)
+        s.update(2);s.power('stop');reload()
+        const paused=s.save()
+        s.update(8)
+        assert.deepEqual(s.save(),paused)
+        assert.ok(!s.motorOn&&!s.save().ready)
+        s.power('start');reload();s.update(1.95)
         assert.ok(s.running&&!s.supplyAct('collect'))
         s.update(.06)
       }else{
@@ -66,5 +87,36 @@ export function mixerCases(){
   s.reset()
   s.restore({running:false,loaded:false,dry:true,ready:false,remaining:0} as ReturnType<Station['save']>)
   assert.ok(s.supplyAct('water'),'A legacy dry charge already contained cement')
+  s.reset()
+  let caught=0,spilled=0,under=true
+  s.pour=new LivePour({
+    cargo:{material:new T.MeshStandardMaterial()},
+    catchMortar(p,litres){
+      if(!under||p.y>.51)return false
+      caught+=litres
+      return true
+    },
+    spillMortar(_,litres){spilled+=litres}
+  },new T.Scene())
+  const advance=(frames:number)=>{
+    for(let i=0;i<frames;i++){s.animateControls(1/60);s.update(1/60)}
+  }
+  s.operate('start');advance(16);assert.ok(!s.motorOn)
+  advance(36);assert.ok(s.motorOn)
+  assert.ok(s.operate('wheel')&&!s.handling)
+  s.operate('stop');advance(52);assert.ok(!s.motorOn)
+  for(const action of ['scoop','empty','cement','tipCement','water'])assert.ok(s.supplyAct(action))
+  s.update(4)
+  s.operate('wheel');advance(96)
+  assert.ok(s.save().stream.length>0&&caught>0&&caught<16)
+  reload()
+  advance(90)
+  assert.equal(s.save().turn,0)
+  assert.ok(s.save().litres>0&&Math.abs(caught+s.save().litres-16)<1e-6)
+  under=false
+  s.operate('wheel');advance(280);s.releaseWheel();advance(80)
+  assert.ok(spilled>0&&Math.abs(caught+spilled-16)<1e-6&&!s.handling)
+  assert.equal(s.supplyAction,'scoop')
+  console.log('Timed hand contact, motor interlock, partial pour, in-flight reload and spill conservation passed.')
   console.log('Mixer ingredients, timed drum, collection, reload, legacy saves and both site paths passed.')
 }

@@ -1,3 +1,6 @@
+import {Earth} from './earth'
+import {NightSky} from './night-sky'
+import {hourGap,hourOfDay,sunPath} from './daylight'
 import * as T from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js'
@@ -5,7 +8,7 @@ import { PMREMGenerator as GPUPMREM } from 'three/webgpu'
 import {isGPU,textureLimit,type GameRenderer} from './graphics'
 import {NativeSunAir,NativeSunDepth} from './sun-gpu'
 import {tileHeight} from './physics'
-import { ground, landscape } from './landscape'
+import { landscape } from './landscape'
 import { SiteKit } from './site-kit'
 import { buildFrame } from './site-frame'
 import { SunAir } from './sun-air'
@@ -14,10 +17,19 @@ import { SunDepth } from './sun-depth'
 /** One shared solar direction drives shadows, sky scattering and the specular probe. */
 export class Site {
   private kit = new SiteKit()
+  readonly earth:Earth
   readonly structure:T.Object3D[]
   readonly solids = this.kit.solids
   readonly ready: Promise<void>
   private sky:Sky|SkyMesh
+  private night=new NightSky()
+  private solar=new T.Vector3()
+  private windowLights:{light:T.Light,day:number}[]=[]
+  private probeRoom=new T.Scene()
+  private probeSky?:Sky|SkyMesh
+  private probeSoil?:T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>
+  private probeNight?:T.Group
+  private darkness=0
   private sun = new T.DirectionalLight()
   readonly depth:SunDepth|NativeSunDepth
   readonly air:SunAir|NativeSunAir
@@ -45,7 +57,7 @@ export class Site {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
     const size = Math.min(textureLimit(renderer),4096)
-    this.sun.name = 'Late afternoon · sun'
+    this.sun.name = 'Site · sun and moon'
     this.sun.castShadow = true
     this.depth=isGPU(renderer)?new NativeSunDepth(renderer,scene,this.sun):new SunDepth(renderer,scene,this.sun)
     this.sun.shadow.mapSize.set(size,size)
@@ -62,12 +74,14 @@ export class Site {
     this.sky.frustumCulled = false
     this.sky.renderOrder = 20
     this.configureSky(this.sky)
-    this.kit.root.add(this.sky,this.sun,this.sun.target,this.ambient)
+    this.kit.root.add(this.sky,this.night.root,this.sun,this.sun.target,this.ambient)
     scene.add(this.kit.root)
-    this.setSun(17)
+    this.setSun(6.25)
     buildFrame(this.kit)
     this.structure=this.kit.root.children.filter(o=>o.userData.pieces)
     const plants = landscape(this.kit)
+    this.earth=new Earth(this.kit.root,this.solids)
+    void plants.then(()=>this.earth.plantsReady(),()=>{})
     this.ready = Promise.all([plants,...this.kit.pending]).then(()=>{})
     this.ready.catch(error => console.error('Site materials or vegetation failed to load',error))
   }
@@ -99,48 +113,77 @@ export class Site {
   get reflectionRoot(){return this.kit.root}
   get shadowSize(){return this.sun.shadow.mapSize.x}
   indoors=false
-  setSun(hour: number) {
-    if (!Number.isFinite(hour)) return
-    // A paused preview may render just one frame after a slider change.
-    // The last atlas still describes the old direction until PCF is drawn.
+  bindWindows(room?:T.Group){
+    this.windowLights=[]
+    room?.traverse(o=>{
+      if(o instanceof T.HemisphereLight||o instanceof T.SpotLight&&o.name==='Diffuse window key')
+        this.windowLights.push({light:o,day:o.intensity})
+    })
+  }
+  get lighting(){
+    const to=this.sun.position.clone().sub(this.sun.target.position).normalize()
+    return {hour:this.hour,probeHour:this.probeHour,sun:this.solar.toArray(),shadowLight:to.toArray(),
+      intensity:this.sun.intensity,sky:this.scene.environmentIntensity,night:this.darkness,air:this.dust}
+  }
+  tickSun(hour:number){
+    // Nine simulated seconds per shadow refresh at normal speed. Between
+    // those steps retain the static depth cache and all moving shadows.
+    if(hourGap(this.hour,hour)>=.0025)this.setSun(hour)
+  }
+  setSun(hour:number){
+    if(!Number.isFinite(hour))return
     this.air.invalidate()
-    this.hour = T.MathUtils.clamp(hour,6,18)
-    const phase = (this.hour-6)*Math.PI/12
-    const elevation = Math.sin(phase)*.594 + .012
-    const azimuth = (this.hour-12)*.194
-    const direction = new T.Vector3().setFromSphericalCoords(1,Math.PI*.5-elevation,azimuth)
-    this.sun.position.copy(this.sun.target.position).addScaledVector(direction,31)
+    this.hour=hourOfDay(hour)
+    const {x,y,z}=sunPath(this.hour),direction=this.solar.set(x,y,z)
     const sky=this.sky instanceof SkyMesh?this.sky:this.sky.material.uniforms
     sky.sunPosition.value.copy(direction)
-    const day = T.MathUtils.smoothstep(elevation,.035,.43)
-    const low=this.indoors?0:1-T.MathUtils.smoothstep(elevation,.16,.50)
-    this.sun.color.set(0xffc385).lerp(new T.Color(0xfff1d7), Math.min(1,.31+day)).lerp(new T.Color(0xffd099),low)
-    this.ambient.color.set(0xdbebff).lerp(new T.Color(0xffead5),low)
-    this.ambient.groundColor.set(0xffd5a5).lerp(new T.Color(0xfab080),low)
-    this.sun.intensity = (3.4+day*.92)*T.MathUtils.smoothstep(elevation,0,.135)
-    this.ambient.intensity = (1.24+day*.23)*(this.indoors?.55:1)
-    this.haze.color.set(0xf6d8bc).lerp(new T.Color(0xbbd8ed),.4+.55*day)
-    this.scene.environmentIntensity = (.36 + .14*day)*(this.indoors?.72:1)
-    this.sun.intensity*=1+1.39*low
-    this.ambient.intensity*=1-.6*low
-    this.scene.environmentIntensity*=1-.69*low
-    this.haze.color.lerp(new T.Color(0xffdab0),low)
-    this.haze.density=.0105+.028*low
-    this.dust=low*T.MathUtils.smoothstep(elevation,.025,.14)*1.5
+    const smooth=T.MathUtils.smoothstep
+    const light=smooth(y,-.16,.14),day=smooth(y,.05,.54),night=1-smooth(y,-.20,.04)
+    const low=(1-day)*light
+    this.darkness=night
+    this.night.set(this.hour,direction,night)
+    // Share a single PCF atlas. Both sources are at zero at the handoff,
+    // so the sun never shines through the underside of the slab.
+    const moon=y<0
+    this.sun.position.copy(this.sun.target.position).addScaledVector(direction,moon?-31:31)
+    if(moon){
+      this.sun.color.set(0xa6c9ff)
+      this.sun.intensity=.36*smooth(-y,.025,.32)
+    }else{
+      this.sun.color.set(0xff9f61).lerp(new T.Color(0xffd697),smooth(y,.01,.23))
+        .lerp(new T.Color(0xfff3e3),day)
+      this.sun.intensity=(3.42+day*.92)*smooth(y,0,.138)*(1+(this.indoors?0:1.28)*low)
+    }
+    this.ambient.color.set(0x91b6ff).lerp(new T.Color(0xffe6d3),light).lerp(new T.Color(0xdcecff),day)
+    this.ambient.groundColor.set(0x7f91bc).lerp(new T.Color(0xffb278),light).lerp(new T.Color(0xffd5a5),day)
+    this.ambient.intensity=(.32+light*(.46+.47*day))*(this.indoors?.58:1)
+    this.scene.environmentIntensity=(.095+light*(.047+.135*day))*(this.indoors?.72:1)
+    this.haze.color.set(0x233555).lerp(new T.Color(0x675779),smooth(y,-.16,-.015))
+      .lerp(new T.Color(0xd9ac8b),smooth(y,-.025,.105)).lerp(new T.Color(0xabc6db),day)
+    this.haze.density=.0105+.005*low+.004*night
+    this.dust=(this.indoors?.44:1.24)*low*smooth(y,.02,.14)
+    for(const {light:key,day:strength} of this.windowLights){
+      key.intensity=strength*light*(.51+.49*day)
+      key.color.copy(this.ambient.color)
+    }
     this.skyHaze.color.copy(this.haze.color)
     this.skyHaze.density=this.haze.density
     this.fillColor.copy(this.ambient.color)
     this.fillIntensity=this.ambient.intensity
     this.setCanyon(this.canyon)
-    if (!this.probe) this.bakeProbe()
-    else if (Math.abs(this.probeHour - this.hour) > .12 && !this.refresh) this.refresh = .24
+    if(!this.probe)this.bakeProbe()
+    else if(this.probeDue()&&!this.refresh)this.refresh=.16
+  }
+  private probeDue(){
+    const step=Math.abs(this.solar.y)<.22?.05:.14
+    return hourGap(this.probeHour,this.hour)>step
   }
 
   // Rebuild from the current sun's neutral values on each adjustment.
   // Never feed graded colours back into the next preview or change the hour.
   setCanyon(amount:number){
     this.canyon=amount
-    this.haze.color.copy(this.skyHaze.color).lerp(new T.Color(0xffc48a),.84*amount)
+    this.haze.color.copy(this.skyHaze.color).lerp(new T.Color(0xffc48a),.84*amount*(1-this.darkness))
     this.haze.density=this.skyHaze.density+amount*(this.indoors?.006:.012)
     this.ambient.color.copy(this.fillColor).lerp(new T.Color(0x9dc9ff),.84*amount)
     this.ambient.intensity=this.fillIntensity*(1+.46*amount)
@@ -148,43 +191,48 @@ export class Site {
 
   private bakeProbe() {
     // Capture only the sky and reflected earth. Never sample this frame's working render target.
-    const environment = new T.Scene(), sky = this.sky instanceof SkyMesh?new SkyMesh():new Sky()
-    sky.scale.copy(this.sky.scale)
-    if(sky instanceof SkyMesh&&this.sky instanceof SkyMesh){
-      this.configureSky(sky)
-      sky.sunPosition.value.copy(this.sky.sunPosition.value)
-      sky.showSunDisc.value=0
-    }else if(sky instanceof Sky&&this.sky instanceof Sky){
-      sky.material.uniforms=T.UniformsUtils.clone(this.sky.material.uniforms)
-      sky.material.uniforms.showSunDisc.value=0
+    const environment=this.probeRoom
+    if(!this.probeSky){
+      const sky=this.probeSky=this.sky instanceof SkyMesh?new SkyMesh():new Sky()
+      sky.scale.copy(this.sky.scale)
+      const u=this.configureSky(sky)
+      u.showSunDisc.value=0
+      const soil=this.probeSoil=new T.Mesh(new T.PlaneGeometry(90,90),new T.MeshBasicMaterial())
+      soil.rotation.x=-Math.PI/2
+      soil.position.y=-1.3
+      this.probeNight=this.night.reflected()
+      environment.add(sky,soil,this.probeNight)
     }
-    const soil = new T.Mesh(new T.PlaneGeometry(90,90),new T.MeshBasicMaterial({ color:0x917456 }))
-    soil.rotation.x = -Math.PI/2
-    soil.position.y = -1.3
-    environment.add(sky,soil)
-    const probe = this.pmrem.fromScene(environment,0,.05,1100,{size:256})
-    this.scene.environment = probe.texture
-    this.probe?.dispose()
-    this.probe = probe
-    this.probeHour = this.hour
-    soil.geometry.dispose()
-    soil.material.dispose()
-    sky.geometry.dispose()
-    sky.material.dispose()
+    const sky=this.probeSky instanceof SkyMesh?this.probeSky:this.probeSky.material.uniforms
+    sky.sunPosition.value.copy(this.solar)
+    if(this.probeSky instanceof Sky&&this.sky instanceof Sky)
+      this.probeSky.material.uniforms.time.value=this.sky.material.uniforms.time.value
+    this.night.syncProbe(this.probeNight!)
+    this.probeSoil!.material.color.set(0x917456).lerp(new T.Color(0x1e2334),this.darkness)
+    // A replacement environment invalidates the WebGPU material graphs
+    // for the entire site on every change of sunlight. Refresh the same
+    // cube-UV attachment. WebGL's fromScene allocates a fresh target.
+    const options={size:256,renderTarget:this.probe}
+    const probe=this.pmrem.fromScene(environment,0,.05,1100,options)
+    this.scene.environment=probe.texture
+    if(this.probe!==probe)this.probe?.dispose()
+    this.probe=probe
+    this.probeHour=this.hour
   }
 
   ground(x: number, z: number) {
     if(this.indoors&&Math.abs(x)<=2.4&&z>=-2.8&&z<=3.2)return tileHeight
-    return ground(x,z)
+    return this.earth.height(x,z)
   }
 
   update(dt: number, time: number,camera?:T.PerspectiveCamera) {
+    if(camera)this.night.root.position.copy(camera.position)
     if(camera)this.air.update(camera,this.dust*(1+.48*this.canyon))
     // SkyMesh reads the native TSL time node.
     if(!(this.sky instanceof SkyMesh))this.sky.material.uniforms.time.value=time
     if (this.refresh) {
       this.refresh = Math.max(0,this.refresh-dt)
-      if (!this.refresh && Math.abs(this.probeHour - this.hour) > .12) this.bakeProbe()
+      if (!this.refresh && this.probeDue()) this.bakeProbe()
     }
   }
 
@@ -199,6 +247,10 @@ export class Site {
     this.depth.dispose()
     if(!(this.depth instanceof NativeSunDepth))this.sun.shadow.dispose()
     this.probe?.dispose()
+    this.probeSky?.geometry.dispose()
+    this.probeSky?.material.dispose()
+    this.probeSoil?.geometry.dispose()
+    this.probeSoil?.material.dispose()
     this.pmrem.dispose()
   }
 }

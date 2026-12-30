@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {finishTool} from './tool-finish'
 import type {Wall,World} from './world'
-import {cutList,sleeveHalf} from './pvc-stock'
+import {cutList,sleeveHalf,type CutList} from './pvc-stock'
 import {pipeBed} from './mortar'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -17,12 +17,13 @@ export interface Fit {
   bent: boolean
   cut: boolean
   secured: boolean
+  cover?: boolean
   ports?: string[]
 }
 
 // Local tooling dimensions are in mm. One batch per finish, unique to this fit.
 const half = Math.PI / 2, turn = 2 * Math.PI
-const resin = 0xe7e3d6, bore = 0x29251e, brass = 0xe9b569
+const resin = 0xfaf8ef, bore = 0x29251e, brass = 0xe9b569
 const throatZ = pipeZ * 1000
 type Point = [number, number, number]
 const vec = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
@@ -131,6 +132,21 @@ function backBox(parent: T.Group, h: number, f: Fit) {
       // Keys use the casing's +X (top/bottom) or +Y (sides) before levelling.
       const u = face === 'B' || face === 'R' ? -offset : offset
       const center: Point = [c * u - s * (edge - 2.4), s * u + c * (edge - 2.4), throatZ]
+      // Two circular bosses on each face. Side pairs are complementary,
+      // not parallel 20 mm pipe entries. The outer knockouts on a 2G stay flush.
+      const boss=!horizontal||Math.abs(offset)===14
+      const socket=horizontal||((face==='R')===(offset>0))
+      if(boss&&!open.has(face+offset)){
+        const r=socket?10:8, length=socket?14:13
+        const base:Point=[c*u-s*edge,s*u+c*edge,throatZ]
+        body.lathe(resin,base,[[r+.92,-.1],[r+.92,.7],[r,1.35],[r,length-.3],
+          [r-.32,length],[r-1.42,length],[r-1.74,length-.4],[r-1.74,0]],0,36,angle)
+        body.lathe(0x958f82,base,[[r-1.7,.04],[0,.04]],0,32,angle)
+        const hole=new T.Path()
+        hole.absarc(u,throatZ,r-1.75,0,turn,true)
+        plate.holes.push(hole)
+        continue
+      }
       if (!open.has(face + offset)) {
         knockout(center, Math.PI, angle)
         continue
@@ -146,8 +162,19 @@ function backBox(parent: T.Group, h: number, f: Fit) {
     const panel = new T.ExtrudeGeometry(plate, {depth: 2.4, bevelEnabled: false, curveSegments: 20})
     body.add(panel, resin, -s * edge, c * edge, 0, half, angle)
   }
+  // Raised oblong press-outs and reinforcing rings in the white moulding.
+  for(const s of [-1,1])for(const axis of [0,1]){
+    const oval=new T.Shape()
+    mould(oval,6.1,3.8,3.7)
+    oval.holes.push(mould(new T.Path(),4.4,2.1,2))
+    body.add(pressed(oval,1.6,.18),resin,axis?0:s*(h-24),axis?s*11:0,-32.55,0,axis?half:0)
+  }
   for (const gang of h > 40 ? [-34, 34] : [0]) {
-    for (const x of [-14, 14]) for (const y of [-16, 16]) knockout([gang + x, y, -32.6])
+    for (const y of [-24,24]) {
+      const knock=new T.Shape()
+      mould(knock,7,3.5,3.2)
+      body.add(pressed(knock,.8,.2),0xccc8bb,gang,y,-32.6)
+    }
     for (const x of [-16, 16]) {
       const slot = new T.Shape()
       mould(slot, 5, 2.2, 2.18)
@@ -170,6 +197,19 @@ function backBox(parent: T.Group, h: number, f: Fit) {
     for (const z of [-1, -.4, .2, .8])
       metal.lathe(0xb77b38, [x, 0, z], [[1.75, 0], [1.39, .16], [1.77, .31]], half, 16)
   }
+  if(f.cover){
+    const lid=new T.Shape(),w=h>40?46:17
+    mould(lid,h-1,36,3)
+    lid.holes.push(mould(new T.Path(),w,15,7))
+    body.add(pressed(lid,2,.36),resin,0,0,2.8)
+    const well=new T.Shape(),bottom=new T.Shape()
+    mould(well,w+1,16,8)
+    well.holes.push(mould(new T.Path(),w,15,7))
+    body.add(pressed(well,10),resin,0,0,-7)
+    mould(bottom,w,15,7)
+    body.add(pressed(bottom,1),0xd8d4c7,0,0,-7)
+    body.add(new RoundedBoxGeometry(1.6,30,10,2,.48),resin,0,0,-1)
+  }
   body.finish(parent, 'Moulded back box · knockout webs', f.angle, .64)
   metal.finish(parent, 'Threaded brass inserts', f.angle, .36, .68)
 }
@@ -189,7 +229,7 @@ function lipCover(wall:Wall,x:number,y:number,d:T.Vector3,side:number,rear:boole
 
 // One indexed sweep for both box-fed and free-form PVC. All measurements
 // below are in millimetres. Keep the samples and their wall-local depth intact.
-function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=false, wall?:Wall) {
+function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=false, wall?:Wall,factory?:CutList) {
   const loose = back !== undefined
   const path: T.Vector3[] = []
   for (const sample of samples) {
@@ -197,18 +237,20 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=fa
     if (!path.length || p.distanceToSquared(path[path.length - 1]) > 1e-10) path.push(p)
   }
   if(path.length<2)return
-  const stock=cutList(samples)
+  const stock=factory??cutList(samples)
   const collars=new Map<number,number>()
   if(stock.joints.length){
-    // Integrate each socket into the indexed outside sweep. Keep the inner
-    // bore clear and continuous, with the two pipe ends meeting at the stop.
-    const add=stock.joints.flatMap(s=>{
-      const half=sleeveHalf*1000
-      return [[-half,0],[-half+.25,1.28],[-half+1,1.66],[-half+2.2,1.72],
+    // The replay selects stock with an integral female end. Its single
+    // flare runs out to a lip over the inserted spigot. There is no loose
+    // sleeve or central stop stripe. Existing custom installations keep
+    // the profile used when their cut lists were saved.
+    const half=sleeveHalf*1000
+    const profile=factory?
+      [[-11,0],[-8,.16],[-5,.82],[-2,1.49],[0,1.68],[half-1,1.68],[half-.2,1.54],[half,0]]:
+      [[-half,0],[-half+.25,1.28],[-half+1,1.66],[-half+2.2,1.72],
         [-half+3,1.55],[-2,1.55],[-1.3,1.83],[1.3,1.83],[2,1.55],
         [half-3,1.55],[half-2.2,1.72],[half-1,1.66],[half-.25,1.28],[half,0]]
-        .map(([x,r])=>({at:s*1000+x,r}))
-    })
+    const add=stock.joints.flatMap(s=>profile.map(([x,r])=>({at:s*1000+x,r})))
     const points=path.splice(0)
     path.push(points[0])
     let previous=0,next=0
@@ -219,7 +261,7 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=fa
         collars.set(path.length,r)
         path.push(a.clone().lerp(b,(at-previous)/(end-previous)))
       }
-      if(next%14===0&&Math.abs((add[next]?.at??Infinity)-end)>.001&&end-(add[next-1]?.at??-Infinity)>.001)path.push(b)
+      if(next%profile.length===0&&Math.abs((add[next]?.at??Infinity)-end)>.001&&end-(add[next-1]?.at??-Infinity)>.001)path.push(b)
       previous=end
     }
   }
@@ -262,10 +304,10 @@ function conduit(parent: T.Group, samples: T.Vector3[], back?: boolean, floor=fa
     const outside = r === outer
     const collar=outside?collars.get(k)??0:0
     r+=collar
-    const mark = k === 4 || k === last - 3 || k === last - 5
+    const mark = !factory && (k === 4 || k === last - 3 || k === last - 5)
     const surface = loose ? 0xdcdfe0 : 0xe9e9df
     const rim = loose ? 0xf0f0eb : k ? 0xe8e5da : 0xb7b2a1
-    tint.setHex(lip ? rim : collar ? collar>1.8?0xb3bcbd:0xf5f2ea : outside ? mark ? 0x879393 : surface : 0x78746b)
+    tint.setHex(lip ? rim : collar && !factory ? collar>1.8?0xb3bcbd:0xf5f2ea : outside ? mark ? 0x879393 : surface : 0x78746b)
     let left=0,right=0
     if(wall&&outside&&!floor&&!lip){
       const u=p.x*.001+parent.position.x,v=p.y*.001+parent.position.y
@@ -330,10 +372,10 @@ export function finishPlaced(group:T.Group,world:World){
   world.waterTargets?.prepareObject(group)
 }
 
-export function loosePipe(path: T.Vector3[], back: boolean, floor=false, wall?:Wall): T.Group {
+export function loosePipe(path: T.Vector3[], back: boolean, floor=false, wall?:Wall,factory?:CutList): T.Group {
   const group = new T.Group()
   group.name = 'Chased PVC · ' + (back ? 'rear' : 'front')
-  conduit(group, path, back, floor, wall)
+  conduit(group, path, back, floor, wall,factory)
   return group
 }
 

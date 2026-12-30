@@ -1,3 +1,4 @@
+import {clockLabel as time} from './daylight'
 import './editor.css'
 import { checkPlan, clamp, toLocal, type Plan, type WallPlan, type Outlet } from './plan'
 import { dimensions, route } from './route'
@@ -16,7 +17,7 @@ const rad = Math.PI / 180
 const round = (v: number) => Math.round(v * 100) / 100
 const degrees = (a: number) => Math.round((a / rad % 360 + 360) % 360) % 360
 const number = (i: number) => String(i + 1).padStart(2, '0')
-const time = (h: number) => [Math.floor(Math.round(h*60)/60),Math.round(h*60)%60].map(n=>String(n).padStart(2,'0')).join(':')
+
 const dist = (a: Pos, b: Pos) => Math.hypot(a.x-b.x, a.z-b.z)
 const local = (wall: WallPlan, p: Pos) => toLocal(wall,p.x,p.z)
 function world(w: WallPlan, x: number, z: number): Pos {
@@ -117,8 +118,8 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
       <div class="wh-scroll">
         <section class="wh-properties"></section>
         <section class="wh-light">
-          <label>${icon('sun')} Sunlight <output></output>
-            <input data-field="sun" aria-label="Sunlight time" type="range" min="6" max="18" step=".25">
+          <label>${icon('sun')} Time of day <output></output>
+            <input data-field="sun" aria-label="Sunlight time" type="range" min="0" max="23.75" step=".25">
           </label>
         </section>
         <section class="wh-list"></section>
@@ -313,7 +314,7 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
       const fields=o?
         `<label>Gang<select data-field="gang"><option value="1">Single</option><option value="2" ${o.gang===2?'selected':''}>Double</option></select></label>`+
         field('x','Offset · m',o.x,-pointLimit(w),pointLimit(w))+field('y','Height · m',o.y,.32,pointTop(w)):
-        field('width','Length · m',w.width,.45,10)+field('height','Height · m',w.height,.6,2.8)+field('depth','Depth · m',w.depth,.1,.32)+location(w,5,4)
+        field('width','Length · m',w.width,.45,10)+field('height','Height · m',w.height,.6,2.8)+field('depth','Depth · m',w.depth,.1,.4)+location(w,5,4)
       props.innerHTML=`<div class="wh-row"><h2>${title}</h2>${o?`<button data-wall="${index}">Wall ${number(index)}</button>`:button('rotate','Rotate wall 90°','90°')}${button('delete',o?'Delete point':'Delete wall and its points')}</div>
         <div class="wh-fields">${fields}</div>
         ${o?chaseFields(o,w):''}
@@ -537,10 +538,10 @@ export function openEditor(host:HTMLElement, plan:Plan, apply:(plan:Plan)=>void,
       const w=p.walls[index]
       addPoint(w,local(w,at).x);return
     }else if(tool==='wall'){
-      if(p.walls.length>=24){notice='The maximum is 24 walls.';updateStatus();return}
+      if(p.walls.length>=48){notice='The maximum is 48 walls.';updateStatus();return}
       let id=1;while(p.walls.some(w=>w.id===id))id++
       const x=clamp(snap(at.x),-5,5),z=clamp(snap(at.z),-4,4)
-      p.walls.push({id,x,z,width:2,height:2.8,depth:.2,yaw:0})
+      p.walls.push({id,x,z,width:2,height:2.8,depth:.1,yaw:0})
       selection={kind:'wall',index:p.walls.length-1}
       handle='draw'
     }else if(tool==='start'){

@@ -19,7 +19,7 @@ type Slot={x:number,y:number,width:number,height:number}
 const {clamp,smoothstep,lerp}=T.MathUtils
 const views:Record<string,[number,number,number]>={
   spring:[.25,.25,-.6],cutter:[.16,.22,.59],spray:[.24,-.31,-.34],
-  hammer:[.22,1.27,-.18],box:[.33,-.48,.06],level:[.22,0,0],
+  mason:[.16,1.27,-.28],hammer:[.22,1.27,-.18],box:[.33,-.48,.06],level:[.22,0,0],
   trowel:[1.07,1.37,.19],hose:[.95,-2.25,1.07],tape:[.27,-.38,-.16],
   drill:[.16,1.24,-.14],driver:[.18,1.17,-.16],shovel:[1.32,1.27,.1],
   grinder:[.31,1.24,-.23],pvc:[.025,1.35,.27]

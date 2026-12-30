@@ -49,11 +49,15 @@ export function prepareCase(world:World,toolCase:ToolCase){
 }
 
 export function prepareView(world:World,work:Work){
+  return prepareScene(world,()=>{
+    if(!isGPU(world.renderer)||import.meta.env.DEV&&location.search.includes('compare=1'))stageTools(world,work)
+    else pairedViews(world,()=>stageTools(world,work))
+  })
+}
+
+export function prepareScene(world:World,draw:()=>void){
   return submit(world,()=>{
-    try{
-      if(!isGPU(world.renderer)||import.meta.env.DEV&&location.search.includes('compare=1'))stageTools(world,work)
-      else pairedViews(world,()=>stageTools(world,work))
-    }finally{
+    try{draw()}finally{
       world.scene.traverse(o=>{
         if(o instanceof T.DirectionalLight||o instanceof T.SpotLight||o instanceof T.PointLight)o.shadow.needsUpdate=true
       })

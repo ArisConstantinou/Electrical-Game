@@ -19,7 +19,6 @@ export function cutBlock(length:number,cells:number){
     return out
   }
   const xs=subdivide(xEdges),ys=subdivide(yEdges)
-  const split=xs.reduce((a,b)=>abs(a)<abs(b)?a:b)
   const full=(x:number,y:number)=>x>=0&&x<xs.length-1&&y>=0&&y<ys.length-1&&
     (((xs[x]+xs[x+1])*.5+half)%.04<.008||yEdges.some((v,i)=>!(i%2)&&ys[y]>=v&&ys[y]<yEdges[i+1]))
 
@@ -32,8 +31,18 @@ export function cutBlock(length:number,cells:number){
     const z=(t-.5)*length-t*fault+(1-t)*.002*b
     const lip=t===1||t===0
     const chip=lip?.0006+.0017*a*a:.00015
-    const x=i===0||i===xs.length-1?Math.sign(u)*(half-chip):u+chip*(b-.5)
-    const y=v===0?(lip?chip*.42:0):v===.1?.101-chip:v+chip*(a-.5)
+    // Each firing core is round. Remap its perimeter onto a circle,
+    // keeping the exterior footprint and the web shared by both cores.
+    let cx=u,cy=v
+    const column=Math.floor((u+half+.00001)/.04),mid=column*.04+.024-half
+    const row=v<.05?.0275:.073
+    const xUnit=(u-mid)/.016,yUnit=(v-row)/(v<.05?.0195:.019)
+    if(Math.abs(Math.max(abs(xUnit),abs(yUnit))-1)<.00001){
+      const f=.0169/Math.hypot(xUnit,yUnit)
+      cx=mid+xUnit*f;cy=row+yUnit*f
+    }
+    const x=i===0||i===xs.length-1?Math.sign(u)*(half-chip):cx+chip*(b-.5)
+    const y=v===0?(lip?chip*.42:0):v===.1?.101-chip:cy+chip*(a-.5)
     const d=min(t,1-t)*(length-fault)
     const dust=(.03+.25*max(0,sin(u*63+z*38+cells)+cos(v*73-u*18)-1.12))*(.4+b)
     const shade=(.73+.16*b+.12*sin(17*z+u*52+cells)+.12*a)*(v<.009?.68:v<.02?.89:1)
@@ -43,31 +52,25 @@ export function cutBlock(length:number,cells:number){
   const grid=xs.map((_,x)=>ys.map((_,y)=>slices.map(t=>point(x,y,t))))
   function batch(skin:boolean){
     const positions:number[]=[],colors:number[]=[],uv:number[]=[]
-    function vertex(p:Vertex,axis:number,right:boolean){
+    function vertex(p:Vertex,axis:number){
       const {x,y,z,depth,shade,dust}=p
       positions.push(x,y,z)
       if(skin){
-        // Use two separate cuts of the wall atlas along a shared
-        // longitudinal groove. No mirrored stains or flat centre strip.
-        const second=axis===1&&right
-        const u=(second?.56:.447)+z*3.1
-        const v=axis===0?.055+y*8.8:.5+(x-(split+(right?half:-half))*.5)*7.35
-        const column=(cells+Number(second))%2,row=(cells+axis)%4
-        uv.push((column+u)/2,(row+v)/4)
-        colors.push(shade*.9,shade*1.10+dust*.71,shade*1.21+dust*1.03)
+        const v=axis===0?y/.102:(x+half)/(half*2)
+        uv.push(((cells%4)+.5+z*2.8)/4,(.055+.89*v)/4)
+        colors.push(shade,shade+dust*.22,shade+dust*.32)
       }else{
         // Inner walls lose skylight from both mouths, not linearly across
         // the entire brick. End grain and internal faces use metric grit.
         const occlusion=axis===2?.99:.047+.68/(1+(depth/.014)**2)
         const light=shade*occlusion
         uv.push((axis===0?z:x)*4.74+cells*.27,(axis===1?z:y)*4.74+cells*.19)
-        colors.push(light*3.68,light*(1.12+dust),light*(.56+.86*dust))
+        colors.push(light*2.86,light*(1.12+dust),light*(.56+.86*dust))
       }
     }
     function quad(a:Vertex,b:Vertex,c:Vertex,d:Vertex,axis:number,flip:boolean){
-      const right=(a.x+c.x)*.5>split
-      vertex(a,axis,right);vertex(flip?d:b,axis,right);vertex(c,axis,right)
-      vertex(a,axis,right);vertex(c,axis,right);vertex(flip?b:d,axis,right)
+      vertex(a,axis);vertex(flip?d:b,axis);vertex(c,axis)
+      vertex(a,axis);vertex(c,axis);vertex(flip?b:d,axis)
     }
     function finish(){
       const g=new T.BufferGeometry()

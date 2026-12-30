@@ -7,7 +7,7 @@ export type {Solid} from './plan'
 
 export const assets = import.meta.env.BASE_URL + 'assets/'
 export type Point = [number, number, number]
-export type PieceBounds={box:T.Box3,start:number,end:number}
+export type PieceBounds={box:T.Box3,start:number,end:number,section?:string}
 export function sequence(seed: number) {
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -20,6 +20,9 @@ export class SiteKit {
   readonly textures = new Map<string, T.Texture>()
   readonly pending: Promise<void>[] = []
   readonly solids: Solid[] = []
+  // Optional tags let a replay articulate part of a static batch without
+  // adding any draw calls to the regular site.
+  section?:string
   private chunks = new Map<T.MeshStandardMaterial, T.BufferGeometry[]>()
   private random = sequence(9562)
   readonly root = new T.Group()
@@ -74,6 +77,7 @@ export class SiteKit {
       colors.fill(value)
       g.setAttribute('color', new T.BufferAttribute(colors, 3))
     }
+    if(this.section)g.userData.section=this.section
     const parts = this.chunks.get(material)
     if (parts) parts.push(g)
     else this.chunks.set(material, [g])
@@ -122,7 +126,7 @@ export class SiteKit {
         const start=first
         first+=part.getAttribute('position').count
         part.computeBoundingBox()
-        return {box:part.boundingBox!,start,end:first}
+        return {box:part.boundingBox!,start,end:first,section:part.userData.section as string|undefined}
       })
       mesh.name = material.name
       mesh.castShadow = mesh.receiveShadow = shadows

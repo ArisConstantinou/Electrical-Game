@@ -1,3 +1,4 @@
+import {cases,rowCount,validRow,type BoxRow} from './box-row'
 import {clamp,type Plan,type WallPlan} from './plan'
 import {occupiedByFixture} from './house/renovation'
 import {accessError} from './plan-access'
@@ -6,7 +7,7 @@ import {socketRoutes,validFeed,type Feed,type FloorTask} from './socket-routes'
 // Coordinates are measured in metres in the actual wall's local frame.
 // The drawing, validation and spray transfer all use the same centreline.
 type Point={x:number,y:number}
-export type PlanFixing=Point&{via?:Feed,id:number,wall:number,gang:1|2,back?:boolean,circuit:number}
+export type PlanFixing=BoxRow&{via?:Feed,id:number,wall:number,back?:boolean,circuit:number}
 export type PlanRoute={floor?:FloorTask,wall:number,back:boolean,circuit:number,from:number,to?:number,points:Point[]}
 const inks=[0xffb415,0x00bbff,0xff6a8b,0x30d5a5,0xbf93ff,0xff713b]
 export const circuitColor=(circuit:number)=>inks[(circuit-1)%inks.length]
@@ -72,7 +73,15 @@ export function planRoutes(plan:Plan,points:PlanFixing[]):PlanRoute[]{
     // Every continuation cuts towards the shared, already fitted box.
     for(let i=1;i<chain.length;i++){
       const a=chain[i],b=chain[i-1]
-      routes.push({wall,back,circuit,from:a.id,to:b.id,points:connect(a,b)})
+      let path=connect(a,b)
+      // The couplers occupy the inner side ports. Route across the free
+      // top/bottom entries when a sideways lead would cut through a mate.
+      if(a.x!==b.x&&((a.x<b.x)!==back?a:b).attached?.length){
+        const high=Math.max(a.y,b.y)+.18,low=Math.min(a.y,b.y)-.18
+        const y=high<=spec.height-.04?high:low
+        path=[{x:a.x,y:a.y},{x:a.x,y},{x:b.x,y},{x:b.x,y:b.y}]
+      }
+      routes.push({wall,back,circuit,from:a.id,to:b.id,points:path})
     }
   }
   // Independent feeds in a column must not pass through the next box.
@@ -111,9 +120,10 @@ export function* routeDabs(route:PlanRoute){
 
 type Segment={a:Point,b:Point,start?:number,end?:number}
 function blocksRoute(p:PlanFixing,route:PlanRoute,spans:Segment[]){
-  if(p.wall!==route.wall||!!p.back!==route.back||p.id===route.from||p.id===route.to)return false
-  return spans.some(({a,b})=>Math.abs(p.x-clamp(p.x,Math.min(a.x,b.x),Math.max(a.x,b.x)))<(p.gang===1?.11:.145)&&
-    Math.abs(p.y-clamp(p.y,Math.min(a.y,b.y),Math.max(a.y,b.y)))<.11)
+  if(p.wall!==route.wall||!!p.back!==route.back)return false
+  const own=p.id===route.from||p.id===route.to
+  return cases(p,p.back).some((p,i)=>!(own&&!i)&&spans.some(({a,b})=>Math.abs(p.x-clamp(p.x,Math.min(a.x,b.x),Math.max(a.x,b.x)))<(p.gang===1?.11:.145)-(own?.05:0)&&
+    Math.abs(p.y-clamp(p.y,Math.min(a.y,b.y),Math.max(a.y,b.y)))<.11))
 }
 function segments(route:PlanRoute):Segment[]{
   return route.points.slice(1).map((b,i)=>({a:route.points[i],b,
@@ -134,7 +144,7 @@ export function fixingError(plan:Plan,points:PlanFixing[]):string{
   if(points.length>36)return 'Use up to 36 fixings per plan.'
   const ids=new Set<number>()
   for(const [i,p] of points.entries()){
-    if(!p||!Number.isSafeInteger(p.id)||ids.has(p.id)||![1,2].includes(p.gang)||
+    if(!p||!Number.isSafeInteger(p.id)||ids.has(p.id)||!validRow(p)||![1,2].includes(p.gang)||
       !Number.isSafeInteger(p.circuit)||p.circuit<1||p.back!==undefined&&typeof p.back!=='boolean')return 'Check the fixing and circuit.'
     ids.add(p.id)
     const w=plan.walls.find(w=>w.id===p.wall)
@@ -148,14 +158,18 @@ export function fixingError(plan:Plan,points:PlanFixing[]):string{
     if(access)return access
     if(!Number.isFinite(p.x)||!Number.isFinite(p.y)||Math.abs(p.x)>limitX(w)+1e-8||p.y<.32||p.y>maxFixingHeight(w)+1e-8)
       return 'Wall '+p.wall+' · Keep the fixing on reachable brick.'
-    if(points.slice(0,i).some(b=>b.wall===p.wall&&Math.hypot(p.x-b.x,p.y-b.y)<.30-1e-8))
-      return 'Wall '+p.wall+' · Leave 30 cm between fixings.'
-    if(plan.finished&&p.wall===1&&!p.back){
-      const h=p.gang===1?.04:.075
-      for(let x=-h;x<=h+.001;x+=.01)for(let y=-.04;y<=.041;y+=.01)
-        if(occupiedByFixture(p.x+x,p.y+y))return 'Wall 1 · Move the box clear of the existing installation.'
+    for(const part of cases(p,p.back)){
+      if(Math.abs(part.x)>limitX(w)+1e-8)return 'Move the joined boxes away from the wall edge.'
+      if(points.slice(0,i).some(b=>b.wall===part.wall&&cases(b,b.back).some(q=>Math.hypot(part.x-q.x,part.y-q.y)<.30-1e-8)))
+        return 'Wall '+p.wall+' · Leave 30 cm between fixings.'
+      if(plan.finished&&p.wall===1&&!p.back){
+        const h=part.gang===1?.04:.075
+        for(let x=-h;x<=h+.001;x+=.01)for(let y=-.04;y<=.041;y+=.01)
+          if(occupiedByFixture(part.x+x,part.y+y))return 'Wall 1 · Move the box clear of the existing installation.'
+      }
     }
   }
+  if(rowCount(points)>36)return 'Use up to 36 boxes per plan.'
   const lines=planRoutes(plan,points).filter(r=>r.floor?.kind!=='drops').map(route=>({route,spans:segments(route)}))
   for(const [i,{route,spans}] of lines.entries()){
     if(plan.finished&&route.wall===1&&!route.back){

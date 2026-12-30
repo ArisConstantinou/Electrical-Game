@@ -1,9 +1,10 @@
+import {clockLabel,dayLength,dayLengths} from './daylight'
 import {lookSettings} from './look-bar'
 import {clipboardTabs} from './clipboard-tabs'
 import './settings-page.css'
 
 type Options={
-  fromHome:boolean,paused:boolean,sun:number,sensitivity:number,desktopMouse:boolean,autoLock:boolean,
+  fromHome:boolean,paused:boolean,sun:number,dayMinutes?:number,sensitivity:number,desktopMouse:boolean,autoLock:boolean,
   ultra:boolean,aimDot:boolean,guided:boolean,sound:boolean,
   roomLabel:string,observe:boolean,finished:boolean
 }
@@ -31,7 +32,7 @@ function shiftActions(s:Options){
 }
 
 export function settingsPage(s:Options):string{
-  const time=[Math.floor(s.sun),Math.round(s.sun%1*60)].map(n=>String(n).padStart(2,'0')).join(':')
+  const time=clockLabel(s.sun)
   return `<header>
       <div class="cp-heading"><small>04 &nbsp; / &nbsp; ${s.fromHome?'Main menu':'On site'}</small><h2>Settings</h2></div>
       ${s.fromHome?'':`<em id="shiftStatus" class="cp-stamp" role="status">${s.paused?'Paused':'Live'}</em>`}
@@ -42,8 +43,12 @@ export function settingsPage(s:Options):string{
       <div class="cp-section"><b>Lighting and view</b>${s.desktopMouse?'<kbd>K</kbd>':''}</div>
       ${lookSettings}
       <div class="sp-range">
-        <label for="sun">Sun <output id="hour" for="sun">${time}</output></label>
-        <input type="range" min="6" max="18" step=".25" value="${s.sun}" id="sun">
+        <label for="sun">Time of day <output id="hour" for="sun">${time}</output></label>
+        <input type="range" min="0" max="23.75" step=".25" value="${s.sun}" id="sun">
+      </div>
+      <div class="sp-range">
+        <label for="dayLength">Day length</label>
+        <select id="dayLength">${dayLengths.map(m=>'<option value="'+m+'" '+(dayLength(s.dayMinutes)===m?'selected':'')+'>'+(m?m+' minutes':'Fixed time')+'</option>').join('')}</select>
       </div>
       <div class="sp-range">
         <label for="sensitivity">Look sensitivity <output id="sensitivityValue" for="sensitivity">${s.sensitivity.toFixed(2)}×</output></label>

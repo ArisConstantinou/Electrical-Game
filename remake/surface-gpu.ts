@@ -1,7 +1,7 @@
 import {type Material,MeshStandardMaterial,type Texture} from 'three'
 import type {Node,NodeMaterial,MeshStandardNodeMaterial} from 'three/webgpu'
 import {attribute,cameraProjectionMatrix,materialColor,materialMetalness,materialRoughness,materialNormal,
-  normalView,normalGeometry,positionGeometry,positionView,positionViewDirection,texture,uniform,uv,vec2,vec3,vec4,wgslFn,
+  normalView,normalGeometry,positionGeometry,positionView,positionViewDirection,texture,uniform,uv,vec2,vec3,wgslFn,
   dot,mix,smoothstep,normalMap} from 'three/tsl'
 import {eyeTransforms,finishes} from './surface'
 import {toolTexture} from './tool-finish'
@@ -25,39 +25,6 @@ fn workerProjection(pos:vec3f, proj:mat4x4f, eye:vec3f, advance:f32, axis:vec3f)
     clip=mix(vec4f(physical.xy+shift,physical.zw),clip,smoothstep(.016,.18,along));
   }
   return clip;
-}`)
-
-const fired=wgslFn(`
-fn clayBody(base:vec3f, grit:f32, mottling:f32, dragged:f32, y:f32)->vec4f {
-  let bloom=smoothstep(.20,.33,.58*dragged+.42*mottling+.27*(grit-.14));
-  let dust=.26*(1.-smoothstep(0.,.23,y+.28*(mottling-.14)));
-  let porous=vec3f(.53,.174,.082)*clamp(.65+1.9*dragged+.52*grit,.44,1.34);
-  var body=mix(base,porous,.51);
-  body=mix(body,dot(body,vec3f(.38,.47,.15))*vec3f(1.24,.81,.62),.55);
-  body*=clamp(.93+1.64*(grit-.14)+1.5*(mottling-.14),.46,1.55);
-  body=mix(body,vec3f(.38,.30,.218)*(.8+1.4*grit),clamp(.71*bloom+dust,0.,.76));
-  let height=dot(base,vec3f(.00049,.00035,0.))+.0043*grit+.0042*dragged+.0013*bloom;
-  return vec4f(body,height);
-}`)
-const reliefUV=wgslFn(`
-fn brickAtlas(st:vec2f)->vec2f {
-  let cell=st*vec2f(2.,4.);
-  let id=floor(cell);
-  return vec2f(.37+id.x*.33+(id.y%2.)*.0833,.025+id.y*.15)+(fract(cell)-.5)*vec2f(.132,.037);
-}`)
-const firedNormal=wgslFn(`
-fn firedNormal(p:vec3f, n:vec3f, h:f32, at:vec2f, pits:vec2f)->vec3f{
-  let dx=dpdx(p);
-  let dy=dpdy(p);
-  let span=max(vec2f(length(dx),length(dy)),vec2f(.00039));
-  let detail=vec2f(dot(dpdx(at),pits),dot(dpdy(at),pits));
-  let grad=clamp((vec2f(dpdx(h),dpdy(h))-3.1*detail)/span,vec2f(-.92),vec2f(.92));
-  let u=normalize(dx);
-  let v=normalize(dy);
-  let a=cross(v,n);
-  let b=cross(n,u);
-  let det=dot(u,a);
-  return normalize(abs(det)*n-sign(det)*(grad.x*a+grad.y*b));
 }`)
 
 const weave=wgslFn(`
@@ -185,21 +152,6 @@ export function decorateSurface(source:Material,mat:NodeMaterial){
   if(!f||!(source instanceof MeshStandardMaterial))return
   const m=mat as MeshStandardNodeMaterial
   switch(f.kind){
-    case 'clay':{
-      const grain=uniform(f.offset).onObjectUpdate(({material})=>{
-        const finish=material&&finishes.get(material)
-        return finish?.kind==='clay'?finish.offset:f.offset
-      })
-      const p=positionGeometry.xy,at=p.add(grain)
-      const grit=texture(f.aggregate,vec2(dot(at,vec2(3.43,2.62)),dot(at,vec2(-2.62,3.43)))).g
-      const patch=texture(f.aggregate,at.mul(vec2(.68,.94))).g
-      const drag=texture(f.aggregate,at.mul(vec2(1.65,3.9))).g
-      const clay=fired(materialColor.rgb,grit,patch,drag,p.y) as Node<'vec4'>
-      m.colorNode=vec4(clay).rgb
-      const pits=texture(f.relief,reliefUV(uv()) as Node<'vec2'>).rg.mul(2).sub(1)
-      m.normalNode=firedNormal(positionView,normalView,vec4(clay).w,p,pits)
-      break
-    }
     case 'frame':if(source.map&&source.normalMap)concrete(m,source.map,source.normalMap,true);break
     case 'concrete':if(f.grain&&f.relief)concrete(m,f.grain,f.relief,false);break
     case 'floor':m.roughnessNode=materialRoughness.mul(.72).add(.39).clamp(.43,.9);break

@@ -50,6 +50,11 @@ function segment(x: number) {
 
 export function ground(x: number, z: number) {
   if (abs(x) <= 5 && abs(z) <= 4) return 0
+  return terrainHeight(x,z)
+}
+
+export const terrainAxis:readonly number[]=coords
+export function terrainHeight(x:number,z:number){
   const i = segment(x), j = segment(z)
   const u = (x - coords[i]) / (coords[i+1] - coords[i]), v = (z - coords[j]) / (coords[j+1] - coords[j])
   const a = terrain[j][i], b = terrain[j][i+1], c = terrain[j+1][i], d = terrain[j+1][i+1]

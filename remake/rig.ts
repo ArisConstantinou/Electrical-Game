@@ -1,6 +1,7 @@
 import {eyeTransforms} from './surface'
 import * as T from 'three'
 import {FingerFit} from './grasp'
+import {castShovel} from './site-shovel'
 import {ClipboardGrip} from './clipboard-grip'
 import {StepBoots} from './step-boots'
 import {HammerShadow,PlayerShadow} from './player-shadow'
@@ -12,6 +13,7 @@ import {ToolClearance} from './tool-clearance'
 import {GloveHull} from './glove-hull'
 import {fitWorkwear} from './workwear'
 import {workerModel} from './worker-model'
+import {peen,poll,crown} from './brick-hammer'
 import holds from '../src/player/hammerGripPoses.json'
 import { buildTool, type Grip, type ToolInput, type WorkingTool } from './tools'
 
@@ -89,6 +91,8 @@ class Arm {
     if(input.tool==='hammer'){
       const depth=this.axis.set(0,0,1).applyQuaternion(model.quaternion).z
       turn=-(s>0?1.69:1.75)*(1-smooth(.26,s>0?.96:.81,depth))
+    }else if(input.tool==='mason'&&s>0&&input.poll){
+      turn=Math.PI
     }else if(input.tool==='pvc'){
       const roll=model.rotation.z
       turn=s>0?(roll<0?1.12*roll:-.18*roll):-.63*roll
@@ -104,7 +108,7 @@ class Arm {
     this.wrist.applyQuaternion(this.socket).add(this.aim.copy(g.p).applyQuaternion(model.quaternion)).add(model.position)
     this.pads.rotation.fromArray(hold.rotation)
     this.handQ.multiplyQuaternions(this.socket,this.pads.rotation)
-    this.solveArm(model,input.tool,input.crouch,swing,down)
+    this.solveArm(model,input.tool,input.crouch,swing,down,input.pit?.depth)
     for (const [name,{b,rest}] of this.fingers) {
       b.quaternion.fromArray((hold.fingers as Record<string,number[]>)[name])
       const index=name.startsWith('index.')
@@ -145,6 +149,26 @@ class Arm {
     for(const {b,q} of pose)b.quaternion.copy(q)
   }
 
+  press(button:T.Group){
+    // Measure the extended fingertip in wrist space on the loaded skeleton.
+    this.axis.set(0,0,0)
+    this.neutral.identity()
+    for(let i=1;i<=3;i++){
+      const {b,rest}=this.fingers.get('index.0'+i+'.R')!
+      this.axis.add(this.aim.copy(b.position).applyQuaternion(this.neutral))
+      this.neutral.multiply(rest)
+    }
+    this.axis.add(this.aim.copy(Y).multiplyScalar(.021).applyQuaternion(this.neutral))
+    this.handQ.setFromUnitVectors(this.aim.copy(this.axis).normalize(),this.pole.set(0,0,-1))
+    this.handQ.premultiply(this.turn.setFromAxisAngle(this.pole,-.65))
+    this.wrist.copy(button.position).sub(this.axis.applyQuaternion(this.handQ))
+    this.solveArm(button,'carry',0,0,0)
+    for(const [name,{b,rest}] of this.fingers){
+      if(name.startsWith('index.'))b.quaternion.copy(rest)
+      else b.quaternion.fromArray((holds.R_rear.fingers as Record<string,number[]>)[name]).slerp(rest,.27)
+    }
+  }
+
   private fitSupport(thin:boolean){
     const s=this.side==='R'?1:-1
     const pose:{b:T.Bone,q:T.Quaternion}[]=[]
@@ -177,7 +201,7 @@ class Arm {
     return pose
   }
 
-  private solveArm(model:T.Group,tool:string,crouch:number,swing:number,down:number){
+  private solveArm(model:T.Group,tool:string,crouch:number,swing:number,down:number,depth=0){
     const s=this.side==='R'?1:-1
     this.shoulder.set(s*(.19+.016*down),-.205-.024*crouch-.03*down,.055+s*swing*.013)
     if(tool==='ladder')this.shoulder.set(s*.26,-.094,.04)
@@ -256,7 +280,26 @@ class Arm {
       this.aim.lerp(this.axis,risk).normalize()
       this.shoulder.copy(this.elbow).addScaledVector(this.aim,l)
     }
-    if(this.camera&&this.space&&tool!=='hammer'&&tool!=='clipboard'){
+    if(tool==='shovel'&&depth>.15){
+      // Keep both forearms inside the cut while looking down.
+      const tuck=smooth(.15,.82,depth)*smooth(.68,1.34,-pitch)
+      this.aim.set(s*.19,-.135,-.065).sub(this.wrist).normalize()
+      this.axis.subVectors(this.elbow,this.wrist).normalize().lerp(this.aim,.76*tuck).normalize()
+      this.elbow.copy(this.wrist).addScaledVector(this.axis,r)
+      this.align(this.foreQ,foreRest,this.wrist,this.elbow)
+      this.aim.set(s*.32,-.48,.78).normalize()
+      this.axis.subVectors(this.shoulder,this.elbow).normalize().lerp(this.aim,tuck).normalize()
+      this.shoulder.copy(this.elbow).addScaledVector(this.axis,l)
+    }
+    if(model.name==='Wheelbarrow grip'){
+      // The cart's own rails touch the palms by design. Keep the elbow
+      // below the grip and the shoulder out of the near plane.
+      this.aim.set(s*.23,-clamp(.28+this.wrist.y+.245,.11,.86),.92).normalize()
+      this.elbow.copy(this.wrist).addScaledVector(this.aim,r)
+      this.align(this.foreQ,foreRest,this.wrist,this.elbow)
+      this.aim.set(s*.42,-.19,.96).normalize()
+      this.shoulder.copy(this.elbow).addScaledVector(this.aim,l)
+    }else if(this.camera&&this.space&&tool!=='hammer'&&tool!=='clipboard'){
       if(this.space.bend(this.camera,this.wrist,this.elbow,r,.084,.048)){
         this.align(this.foreQ,foreRest,this.wrist,this.elbow)
         this.aim.subVectors(this.shoulder,this.elbow).normalize()
@@ -361,6 +404,7 @@ export class WorkerRig {
   private normal=new V()
   private faceNormal=new V()
   private relative=new Q()
+  private pitchFrame=new Q()
   private workingPoint=new V()
   readonly clearance=new ToolClearance()
   atSurface=false
@@ -511,7 +555,8 @@ export class WorkerRig {
     const t=s.time
     if(!this.current)this.equip(s.tool)
     const swapping=this.active!==s.tool
-    if(s.tool==='shovel'&&!!s.sand!==this.carried&&!swapping){
+    if(s.tool==='shovel'&&s.soil)this.scoop=this.unload=0
+    else if(s.tool==='shovel'&&!!s.sand!==this.carried&&!swapping){
       this.scoop=s.sand?.001:0
       this.unload=s.sand?0:.001
     }
@@ -647,7 +692,7 @@ export class WorkerRig {
     if(shovel){
       // Drive from the D-bar. The blade travels down and forward on
       // entry, then levers up as the load returns toward the body.
-      const dig=this.scoop/.93,tip=this.unload/.82
+      const dig=s.soil?s.dig??0:this.scoop/.93,tip=s.soil?s.tipOut??0:this.unload/.82
       const plunge=smooth(0,.32,dig)-smooth(.38,.84,dig)
       const lift=smooth(.34,.61,dig)-smooth(.65,1,dig)
       const pour=smooth(0,.42,tip)-smooth(.55,1,tip)
@@ -664,6 +709,31 @@ export class WorkerRig {
       this.anchor.set(.171+sway+.014*load+.02*lift-.012*plunge,-.095-drop-.015*load-.011*plunge+.038*lift-.012*pour,
         -carry-pull+.014*lift)
       this.anchor.sub(this.target.copy(item.right.p).applyQuaternion(item.root.quaternion))
+      if(s.soil){
+        if(s.soilPoint&&plunge){
+          // Move both hand sockets with the rigid shaft. Align the actual
+          // cutting lip with the selected piece of earth at contact.
+          const contact=this.target.copy(s.soilPoint).applyMatrix4(this.camera.matrixWorldInverse)
+          const drive=smooth(.3,.385,dig)-smooth(.39,.55,dig)
+          contact.z-=drive*(s.grain==='cement'?.049:.072)
+          item.root.rotation.set(-.22+.10*plunge,.64-.548*plunge,.14-.13*plunge,'YXZ')
+          this.anchor.lerp(contact,plunge)
+        }else if(tip){
+          castShovel(tip,s.cast??{carry,loft:0,narrow:0},this.anchor,item.root.quaternion)
+        }
+      }
+      if(s.pit){
+        // A metre of shaft carried across the view cannot fit in a
+        // narrow cut. Stand it up beside the boots in the player's yaw
+        // frame. Keep the two hand sockets and blade on one rigid tool.
+        const tuck=smooth(.15,.82,s.pit.depth)*(1-plunge)*(1-pour)
+        this.pitchFrame.setFromAxisAngle(this.normal.set(1,0,0),-this.camera.rotation.x)
+        this.relative.setFromEuler(this.turn.set(-1.46,.56,-.19,'YXZ')).premultiply(this.pitchFrame)
+        this.target.copy(s.pit.foot).applyMatrix4(this.camera.matrixWorldInverse)
+          .add(this.normal.set(-.045,.21-.12*s.crouch,-.076).applyQuaternion(this.pitchFrame))
+        this.anchor.lerp(this.target,tuck)
+        item.root.quaternion.slerp(this.relative,tuck)
+      }
       s={...s,dig,tipOut:tip}
     }
     if(id==='pvc'){
@@ -705,6 +775,43 @@ export class WorkerRig {
       item.root.quaternion.premultiply(new Q().setFromAxisAngle(new V(1,0,0),horizon))
       this.anchor.set(gripX+sway,gripY-drop,gripZ)
       this.anchor.sub(this.target.copy(item.right.p).applyQuaternion(item.root.quaternion))
+      const scoop=s.scoop
+      if(scoop){
+        const t=scoop.elapsed,reach=smooth(.055,.399,t)-smooth(.58,.938,t)
+        const draw=smooth(.35,.594,t),level=smooth(.43,.673,t)
+        // Pitch the toe into the bed while the handle remains above the rim,
+        // draw through the contact and level the blade on the way out.
+        this.relative.setFromEuler(this.turn.set(-.83+.73*level,1.35,0,'YXZ'))
+        this.relative.premultiply(new Q().setFromAxisAngle(this.normal.set(1,0,0),-this.camera.rotation.x))
+        item.root.quaternion.slerp(this.relative,reach)
+        this.target.copy(scoop.point).applyMatrix4(this.camera.matrixWorldInverse)
+        this.target.add(this.normal.set(0,0,-.116+.102*draw).applyQuaternion(this.relative))
+        this.anchor.lerp(this.target,reach)
+        s={...s,loaded:scoop.loaded,flick:-1,windup:0,charge:0}
+      }
+      if(s.skim){
+        const {point,rotation,reach}=s.skim
+        this.relative.copy(this.camera.quaternion).invert().multiply(rotation)
+        item.root.quaternion.slerp(this.relative,reach)
+        this.target.copy(point).applyMatrix4(this.camera.matrixWorldInverse)
+        this.target.sub(this.normal.set(0,0,.082).applyQuaternion(this.relative))
+        this.anchor.lerp(this.target,reach)
+      }
+    }
+    if(id==='mason'){
+      const t=s.strikeTime??-1
+      const draw=smooth(0,.132,t)-smooth(.132,.225,t)
+      const strike=smooth(.132,.225,t)-smooth(.24,.49,t)
+      // Swing in the wrist frame. Flipping the head before the swing
+      // reverses the wind-up and sends the poll through the wrist.
+      item.root.rotation.set(.13+.69*draw-.13*strike,.94*(1-strike),
+        -.20*(1-strike)-.17*draw,'YXZ')
+      if(s.poll)item.root.rotateY(Math.PI)
+      const depth=Math.min(.46,Math.max(.275,reach-.12))
+      this.anchor.set(.185*(1-.46*narrow)+sway+.036*draw,-.153+.068*draw-drop,-depth+.085*draw)
+      this.target.set(0,crown+(s.poll?.0005:-.0115),s.poll?poll:-peen).applyQuaternion(item.root.quaternion)
+      this.target.negate().z-=clamp(reach,.25,.84)
+      this.anchor.lerp(this.target,strike)
     }
     item.root.position.copy(this.anchor)
     if(pipe)this.pipeMotion.update(item,s,squeeze)
@@ -725,7 +832,8 @@ export class WorkerRig {
       this.arms[1].pose(item.left?item.root:this.free,item.left??relaxed,s,squeeze,swing,down)
     }
     const moved=this.clearance.resolve(item.root,this.camera,hammer&&!swapping?s.contactPose?.cuttingFace:undefined,
-      cutter&&contact&&!swapping?raised:0,holding?(item.left?this.gloves:this.rightGlove):undefined)
+      cutter&&contact&&!swapping?raised:0,holding?(item.left?this.gloves:this.rightGlove):undefined,undefined,shovel&&!!s.soilPoint&&!!s.dig&&s.dig>.16&&s.dig<.5,
+      id==='trowel'&&s.scoop&&s.scoop.elapsed>.19&&s.scoop.elapsed<.79?s.scoop.tray:undefined)
     const freeMoved=holding&&!item.left&&this.clearance.resolve(this.free,this.camera,undefined,0,this.leftGlove)
     if(hammer&&s.contactPose&&item.root.visible){
       // A wall right under the eye puts the rear handle behind the near
@@ -748,6 +856,8 @@ export class WorkerRig {
     if(cutter)this.pipeMotion.release()
     if(!swapping&&item.root.visible){
       if(hammer)this.atSurface=!!s.contactPose?.touches(item.root.position,item.root.quaternion,item.end.z)
+      if(id==='mason')this.atSurface=this.target.copy(item.end).applyQuaternion(item.root.quaternion)
+        .add(item.root.position).distanceTo(this.normal.set(0,0,-reach))<.021
       if(contact&&drill)this.atSurface=item.root.position.distanceTo(this.target.set(0,0,-reach))<.010
       if(contact&&grinder)this.atSurface=item.root.position.distanceTo(this.workingPoint)<.016
     }
@@ -833,6 +943,49 @@ export class WorkerRig {
   private railAxis=new V()
   private railTurn=new Q()
   boots?:StepBoots
+  operateMixer(point:T.Vector3,wheel:boolean,k:number){
+    this.atSurface=false
+    if(!this.arms.length)return
+    this.parallax.value.set(0,0,0);this.eyeAdvance.value=0
+    for(const child of this.group.children)child.visible=child!==this.current?.root
+    this.group.visible=true
+    const hand=this.railHand,g=this.railGrip
+    this.target.copy(point).applyMatrix4(this.camera.matrixWorldInverse)
+    hand.position.set(.22,-.43,-.27).lerp(this.target,k)
+    hand.name='Wheelbarrow grip'
+    if(wheel){
+      g.thickness=.016
+      hand.quaternion.setFromUnitVectors(Y,this.railAxis.set(-1,0,0).transformDirection(this.camera.matrixWorldInverse))
+        .multiply(this.railTurn.setFromAxisAngle(Y,1.55))
+      this.arms[0].pose(hand,g,this.propInput,k,0,0)
+      g.thickness=.024
+    }else this.arms[0].press(hand)
+    this.free.position.set(-.22,-.73,-.19);this.free.quaternion.identity()
+    this.arms[1].pose(this.free,relaxed,this.propInput,0,0,0)
+    this.group.updateMatrixWorld(true)
+    for(const skeleton of this.carrySkeletons)skeleton.update()
+  }
+  holdBarrow(model:T.Group){
+    this.atSurface=false
+    if(!this.arms.length)return
+    this.parallax.value.set(0,0,0);this.eyeAdvance.value=0
+    for(const child of this.group.children)child.visible=child!==this.current?.root
+    this.group.visible=true
+    const hand=this.railHand,g=this.railGrip
+    g.thickness=.022;hand.name='Wheelbarrow grip'
+    this.relative.copy(this.camera.quaternion).invert().multiply(model.quaternion)
+    for(const s of [1,-1]){
+      hand.position.set(-s*.301,.682,-.934).applyMatrix4(model.matrixWorld).applyMatrix4(this.camera.matrixWorldInverse)
+      this.railAxis.set(s*.019,-.092,.2).normalize().applyQuaternion(this.relative)
+      // Roll both thumbs over the grips towards the tub. The handles,
+      // including their small outward flare, move with the pitched frame.
+      hand.quaternion.setFromUnitVectors(Y,this.railAxis).multiply(this.railTurn.setFromAxisAngle(Y,-.46*s))
+      this.arms[s===1?0:1].pose(hand,g,this.propInput,1,0,0)
+    }
+    g.thickness=.024
+    this.group.updateMatrixWorld(true)
+    for(const skeleton of this.carrySkeletons)skeleton.update()
+  }
   holdLadder(model:T.Group,open:number,grasp:number,phase:number,crouch:number,edge:-1|0|1=0){
     this.atSurface=false
     if(!this.current||!this.arms.length)return

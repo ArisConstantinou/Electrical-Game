@@ -3,7 +3,7 @@ export type Outlet = {wall:number,x:number,y:number,gang:1|2,rise?:number,run?:n
 export type Plan = {finished?:boolean,name:string, sun:number, walls:WallPlan[], outlets:Outlet[], spawn:{x:number,z:number,yaw:number}}
 export const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
 export const initialPlan:Plan={
-  name:'Hillside villa',sun:17,
+  name:'Hillside villa',sun:6.25,
   walls:[
     {id:1,x:0,z:-2.8,yaw:0,width:4.8,height:2.8,depth:.20},
 
@@ -51,13 +51,13 @@ function overlappingWalls(a:WallPlan,b:WallPlan){
 }
 export function checkPlan(p:Plan):string {
   const fits=(n:number,lo:number,hi:number)=>Number.isFinite(n)&&n>=lo&&n<=hi
-  if(!p||typeof p.name!=='string'||p.name.length>48||!p.name.trim()||!fits(p.sun,6,18))return 'Check the site name and sunlight.'
-  if(!Array.isArray(p.walls)||p.walls.length<1||p.walls.length>24)return 'Use between 1 and 24 walls.'
+  if(!p||typeof p.name!=='string'||p.name.length>48||!p.name.trim()||!fits(p.sun,0,24)||p.sun===24)return 'Check the site name and sunlight.'
+  if(!Array.isArray(p.walls)||p.walls.length<1||p.walls.length>48)return 'Use between 1 and 48 walls.'
   if(!Array.isArray(p.outlets)||p.outlets.length<1||p.outlets.length>36)return 'Place at least one work point, up to 36.'
   if(!p.spawn||!fits(p.spawn.x,-4.8,4.8)||!fits(p.spawn.z,-3.8,3.8)||!Number.isFinite(p.spawn.yaw))return 'Place the starting point inside the frame.'
   const ids=new Set<number>()
   for(const [i,w] of p.walls.entries()){
-    if(!w||!Number.isSafeInteger(w.id)||ids.has(w.id)||!fits(w.x,-5,5)||!fits(w.z,-4,4)||!fits(w.width,.45,10)||!fits(w.depth,.1,.32)||!fits(w.height,.6,2.8)||!Number.isFinite(w.yaw))return 'Invalid wall dimensions or duplicate identifier.'
+    if(!w||!Number.isSafeInteger(w.id)||ids.has(w.id)||!fits(w.x,-5,5)||!fits(w.z,-4,4)||!fits(w.width,.45,10)||!fits(w.depth,.1,.4)||!fits(w.height,.6,2.8)||!Number.isFinite(w.yaw))return 'Invalid wall dimensions or duplicate identifier.'
     ids.add(w.id)
     if(!onSlab(w))return 'Keep all four corners of each wall inside the slab.'
     if(p.walls.slice(0,i).some(other=>overlappingWalls(w,other)))return 'Move overlapping walls apart or join them end to end.'
@@ -76,7 +76,7 @@ export function checkPlan(p:Plan):string {
   return ''
 }
 // Solids are centred on their footprint. Width and depth stay in local axes.
-export type Solid={x:number,z:number,w:number,d:number,top:number,platform?:boolean,yaw?:number,bearing?:true|'deck',base?:number,hole?:number,movable?:boolean,held?:boolean}
+export type Solid={x:number,z:number,w:number,d:number,top:number,stockpile?:boolean,platform?:boolean,yaw?:number,bearing?:true|'deck',base?:number,hole?:number,tower?:boolean,movable?:boolean,held?:boolean}
 export function solidLocal(b:Solid,x:number,z:number){
   const dx=x-b.x,dz=z-b.z
   if(!b.yaw)return {x:dx,z:dz}
@@ -223,7 +223,9 @@ export class Player {
       const dx=Math.max(0,Math.abs(q.x)-w.width/2),dz=q.z-clamp(q.z,-w.depth,0)
       if(dx*dx+dz*dz<support(w.height)**2)floor=Math.max(floor,w.height)
     }
-    if(floor-this.y>.275&&this.grounded){this.x=px;this.z=pz;floor=ground(px,pz)}
+    if(floor-this.y>.275&&(this.grounded||!this.crossing&&ground(px,pz)<floor-.275)){
+      this.x=px;this.z=pz;floor=ground(px,pz)
+    }
     if(!this.crossing){this.vy-=9.81*dt;this.y+=this.vy*dt}
     if(this.y>cap){this.y=cap;this.vy=Math.min(0,this.vy)}
     this.grounded=!this.crossing&&(this.y<=floor+.001 || (this.grounded&&this.y-floor<.11))

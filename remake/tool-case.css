@@ -51,7 +51,7 @@
 #toolCase .tc-inspect button {padding:5px 10px;min-height:32px}
 #toolCase .tc-inspect button:not([data-case=reset]) {font:600 19px/1 Consolas,monospace;width:34px}
 #toolCase .tc-rail {
-  display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;
+  display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;
   width:min(1520px,100% - 20px);pointer-events:auto
 }
 #toolCase .tc-rail button {
@@ -74,11 +74,11 @@
 #toolCase .tc-rail button[aria-pressed=true] kbd {background:var(--gold);color:var(--ink)}
 #toolCase .tc-rail button[aria-pressed=true] span {color:var(--gold)}
 @keyframes tc-arrive {from{opacity:0}to{opacity:1}}
-@media(max-width:1110px){
-  #toolCase .tc-rail {grid-template-columns:repeat(7,minmax(0,1fr));width:min(858px,100% - 16px)}
+@media(max-width:1200px){
+  #toolCase .tc-rail {grid-template-columns:repeat(8,minmax(0,1fr));width:min(858px,100% - 16px)}
   #toolCase .tc-rail button {height:clamp(64px,9.3vh,92px);font-size:13px}
 }
-@media(max-width:615px){
+@media(max-width:690px){
   #toolCase .tc-rail button {height:clamp(62px,9vh,81px);font-size:11px;gap:2px}
   #toolCase .tc-actions {gap:4px}
   #toolCase .tc-actions button {padding:6px;min-width:35px}
@@ -88,7 +88,7 @@
   #toolCase .tc-name strong {font-size:16px}
   #toolCase .tc-name small {font-size:11px}
 }
-@media(max-width:520px){
+@media(max-width:600px){
   #toolCase .tc-rail {gap:3px;width:calc(100% - 10px)}
   #toolCase .tc-rail button span {display:none}
   #toolCase .tc-rail kbd {min-width:18px}
@@ -102,7 +102,7 @@
   #toolCase .tc-inspect {top:5px}
 }
 @media(max-height:390px) and (min-width:650px){
-  #toolCase .tc-rail {grid-template-columns:repeat(14,minmax(0,1fr));width:calc(100% - 16px)}
+  #toolCase .tc-rail {grid-template-columns:repeat(15,minmax(0,1fr));width:calc(100% - 16px)}
   #toolCase .tc-rail button span {display:none}
 }
 @media(prefers-reduced-motion:reduce){#toolCase .tc-rail button {animation:none}}

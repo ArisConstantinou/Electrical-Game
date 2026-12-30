@@ -4,6 +4,7 @@ import {batchCrewHammer} from './crew-batch'
 import {CrewContact} from './crew-contact'
 import {GloveHull} from './glove-hull'
 import type {ToolClearance} from './tool-clearance'
+import {TowerProp,handleHeight} from './tower-light'
 import {BendProp} from './bend-stock'
 import {SupplyHose} from './supply-hose'
 import {cutStroke,makePipeCut} from './pipe-cut'
@@ -138,6 +139,8 @@ class Reach{
   private rest:T.Quaternion
   private handNeutral:T.Quaternion
   private foreNeutral:T.Quaternion
+  private shoulderRest:T.Quaternion
+  private swing=new Q()
   private idleUpper=new Q()
   private idleFore=new Q()
   private lastClavicle=new Q()
@@ -177,10 +180,17 @@ class Reach{
     this.rest=this.hand.quaternion.clone()
     this.handNeutral=this.rest.clone().invert()
     this.foreNeutral=this.fore.quaternion.clone().invert()
+    this.shoulderRest=this.upper.quaternion.clone()
     for(const key of Object.keys(holds[name==='R'?'R_rear':'L_rear'].fingers)){
       const b=model.getObjectByName(key.replaceAll('.','')) as T.Bone
       this.fingers.set(key,{b,rest:b.quaternion.clone()})
     }
+  }
+  resetGrip(){
+    this.active='';this.engaged=false;this.raise=0;this.twist=0
+    this.clavicle.quaternion.copy(this.base)
+    this.hand.quaternion.copy(this.rest)
+    for(const {b,rest} of this.fingers.values())b.quaternion.copy(rest)
   }
   prepare(inv:T.Matrix4,basis:T.Quaternion){
     this.clavicle.quaternion.copy(this.base)
@@ -204,11 +214,19 @@ class Reach{
   // Choose pronation about the spindle, avoiding sharp reversals when the
   // neutral elbow falls outside the sphere reached by the upper arm.
   grasp(prop:T.Group,g:Grip,tool:string,bias:number,dt:number){
-    const limit=tool==='box'||tool==='cutter'?.18:tool==='hammer'?.54:tool==='level'?.84:1.55
+    const fixed=tool==='rail'
+    const limit=fixed?PI:tool==='box'||tool==='cutter'?.18:tool==='hammer'?.54:tool==='level'?.84:1.55
     const prev=tool===this.active?this.twist:bias
     let best=Infinity,choice=bias
-    for(let i=-5;i<=5;i++){
-      const twist=bias+limit*i/5
+    const straight=tool==='shovel'
+    const guided=tool==='trowel'&&bias>0
+    // A rotating fixture can supply its calibrated hand orientation.
+    // Keep that continuous roll instead of selecting a new rail grip
+    // every ten degrees as the rim moves.
+    const roll=fixed?g.roll:undefined
+    const steps=roll!==undefined?0:fixed?18:straight||guided?0:5
+    for(let i=-steps;i<=steps;i++){
+      const twist=roll??(steps?bias+limit*i/steps:guided?bias:(this.side>0?-1.03:-.62))
       this.socketAt(prop,g,twist)
       this.neutral.multiplyQuaternions(this.palm,this.handNeutral)
       this.pole.copy(up).applyQuaternion(this.neutral)
@@ -216,6 +234,10 @@ class Reach{
       const score=Math.abs(this.elbow.distanceTo(this.shoulder)-this.upperLength)
         +Math.max(0,.132-this.side*this.elbow.x)+Math.max(0,this.elbow.y-this.shoulder.y+.02)*.32
         +Math.max(0,this.elbow.z-this.shoulder.z-.075)+.008*Math.abs(twist-bias)+.008*Math.abs(twist-prev)
+        // The wrist stays on the driver's end of a rail. A power-tool
+        // grip has the opposite thumb direction on this nearly horizontal bar.
+        +(fixed?2*Math.max(0,this.gripCentre.z-this.wrist.z)+1.2*Math.max(0,this.wrist.y-this.elbow.y)
+          +.8*Math.max(0,this.shoulder.z-this.elbow.z-.045):0)
       if(score<best){best=score;choice=twist}
     }
     this.twist=tool===this.active?damp(prev,choice,25,dt):choice
@@ -261,7 +283,7 @@ class Reach{
     this.sample.lerpVectors(elbow,this.wrist,.5).applyMatrix4(model.matrixWorld)
     return Math.min(gap,space.distance(this.sample)-.073)
   }
-  pose(prop:T.Group,g:Grip,twist:number,tool:string,pressure:number,model:T.Object3D,space:ToolClearance){
+  pose(prop:T.Group,g:Grip,twist:number,tool:string,pressure:number,model:T.Object3D,space?:ToolClearance){
     this.socketAt(prop,g,twist)
     const a=this.upperLength,b=this.foreLength
     this.ray.subVectors(this.wrist,this.shoulder)
@@ -273,6 +295,13 @@ class Reach{
     this.pole.x+=this.side*.22;this.pole.y-=.28;this.pole.z+=.09
     // Keep the support elbow outside the ribs and under the high side
     // grip. Rotate around the shoulder-wrist axis, never pull on the hand.
+    const manual=tool==='rail'||tool==='trowel'||tool==='shovel'||tool==='tower'
+    if(manual){
+      // A wrist can roll around the handle without turning the elbow in
+      // towards the ribs. Use the outward half of the two-link solution.
+      const forward=smooth(-this.ray.z,.13,.86)
+      this.pole.set(this.side*(tool==='rail'?.58:.93),-.34-.79*forward,.74-.45*forward)
+    }
     if(tool==='hammer'&&this.side<0){
       const raised=smooth(this.wrist.y-this.shoulder.y,-.035,.16)
       this.pole.x-=.33*raised
@@ -283,8 +312,8 @@ class Reach{
     this.elbow.copy(this.shoulder).addScaledVector(this.ray,along).addScaledVector(this.pole,radius)
     // With both ends fixed the elbow can swivel about the shoulder-to-
     // wrist axis. Prefer the smallest clear turn in either direction.
-    let gap=this.clearance(model,space,this.elbow)
-    if(gap<0&&radius>.001){
+    let gap=space?this.clearance(model,space,this.elbow):0
+    if(space&&gap<0&&radius>.001){
       this.radial.crossVectors(this.ray,this.pole)
       for(let i=1;i<=32&&gap<0;i++){
         const angle=i*PI/32
@@ -303,6 +332,21 @@ class Reach{
     this.neutral.multiplyQuaternions(this.lowerQ,this.foreNeutral)
     this.upperQ.setFromUnitVectors(this.tmp.copy(up).applyQuaternion(this.neutral),
       this.ray.subVectors(this.elbow,this.shoulder).normalize()).multiply(this.neutral)
+    if(manual){
+      // Split pronation across shoulder, forearm and wrist. Passing the
+      // complete palm rotation up the chain folds the sleeve inside out.
+      // Swing first, then limit twist on that same bone axis. Both end
+      // positions and the final hand orientation stay fixed.
+      this.neutral.copy(this.parent).invert().multiply(this.shoulderRest)
+      this.swing.setFromUnitVectors(this.tmp.copy(up).applyQuaternion(this.neutral),this.ray)
+        .multiply(this.neutral).rotateTowards(this.upperQ,.48)
+      this.upperQ.copy(this.swing)
+      this.neutral.copy(this.foreNeutral).invert().premultiply(this.upperQ)
+      this.ray.subVectors(this.wrist,this.elbow).normalize()
+      this.swing.setFromUnitVectors(this.tmp.copy(up).applyQuaternion(this.neutral),this.ray)
+        .multiply(this.neutral).rotateTowards(this.lowerQ,1.08)
+      this.lowerQ.copy(this.swing)
+    }
     if(!this.engaged){
       this.idleUpper.copy(this.upper.quaternion);this.idleFore.copy(this.fore.quaternion)
     }
@@ -316,6 +360,14 @@ class Reach{
       b.quaternion.slerp(rest,clamp((g.thickness-.021)*10,-.12,.18)+squeeze)
     }
     this.pads.wrap(this.fingers,this.name,g,tool,pressure)
+    if(g.brick){
+      const free=1-g.brick.weight
+      this.clavicle.quaternion.slerp(this.base,free)
+      this.upper.quaternion.slerp(this.idleUpper,free)
+      this.fore.quaternion.slerp(this.idleFore,free)
+      this.hand.quaternion.slerp(this.rest,free)
+      for(const {b,rest} of this.fingers.values())b.quaternion.slerp(rest,1-g.brick.curl)
+    }
     this.lastClavicle.copy(this.clavicle.quaternion)
     this.lastUpper.copy(this.upper.quaternion);this.lastFore.copy(this.fore.quaternion)
     this.lastHand.copy(this.hand.quaternion);this.engaged=true
@@ -418,8 +470,8 @@ class BatchStream{
 export class CrewHands{
   private right:Reach
   private left:Reach
-  private props=new Map<string,Prop|BendProp>()
-  private active?:Prop|BendProp
+  private props=new Map<string,Prop|BendProp|TowerProp>()
+  private active?:Prop|BendProp|TowerProp
   private flow?:BatchStream
   private run?:{path:T.Vector3[],group:T.Group}
   private inv=new T.Matrix4()
@@ -463,7 +515,30 @@ export class CrewHands{
     if(!p.chisel||p.phase!==.70||p!==this.planted||!this.onTarget(p)||!this.model.visible)return null
     return this.contact.strike(p.chisel)
   }
-  update(dt:number,p:CrewPose|null,carrying=false){
+  // Sample an absolute time without inheriting aim, collarbone lift or
+  // pronation from the frame before a seek. Fixed grips use the same arm
+  // lengths, finger poses and elbow clearance as handheld tools.
+  private fixture=new T.Group()
+  sample(time:number,p:CrewPose|null,carrying=false,grips?:readonly Grip[]){
+    this.right.resetGrip();this.left.resetGrip()
+    if(p?.action==='chisel')this.aim.copy(p.target)
+    this.time=time-1
+    this.update(1,p,carrying,true)
+    if(!grips?.length)return
+    this.model.getWorldQuaternion(this.basis).invert()
+    this.inv.copy(this.model.matrixWorld).invert()
+    this.fixture.position.setFromMatrixPosition(this.inv)
+    this.fixture.quaternion.copy(this.basis)
+    for(let i=0;i<grips.length;i++){
+      const rest=p?.action==='collect'
+      const grip=grips[i],hand=i||rest?this.left:this.right
+      const height=hand.prepare(this.inv,this.basis)
+      if(rest)grip.p.y=Math.max(grip.p.y,height-.37)
+      const roll=hand.grasp(this.fixture,grip,'rail',0,1)
+      hand.pose(this.fixture,grip,roll,'rail',1,this.model)
+    }
+  }
+  update(dt:number,p:CrewPose|null,carrying=false,staged=false){
     this.time+=dt
     this.planted=undefined
     if(this.flow)this.flow.mesh.visible=false
@@ -480,12 +555,12 @@ export class CrewHands{
       return
     }
     let item=this.props.get(p.tool)
-    if(!item){item=p.tool==='bendStock'?new BendProp():new Prop(p.tool);this.props.set(p.tool,item)}
+    if(!item){item=p.tool==='bendStock'?new BendProp():p.tool==='tower'?new TowerProp():new Prop(p.tool);this.props.set(p.tool,item)}
     const root=item.root,cut=p.action==='chisel'
     if(cut){
       // Move the cutting edge along the face in world space. A foot's
       // lift, body sway and the next percussion cycle must not reset it.
-      const goal=p.chisel&&p.phase>.70?this.contact.afterImpact(p.chisel):p.target
+      const goal=p.chisel&&!p.traversing&&p.phase>.70?this.contact.afterImpact(p.chisel):p.target
       const gap=this.aim.distanceTo(goal)
       if(!this.active||gap<=dt*.85)this.aim.copy(goal)
       else if(gap>0)this.aim.lerp(goal,dt*.85/gap)
@@ -515,12 +590,12 @@ export class CrewHands{
     const carry=1-smooth(this.lift,0,1)
     switch(carrying?'carry':p.action){
       case 'carry':
-        yaw=.19;pitch=-.02
+        yaw=p.tool==='trowel'?1.43:.19;pitch=-.02
         if(p.tool==='shovel'){
           this.offset.copy(this.model.position).y+=height-.28
-          tuck=1-smooth(this.space.distance(this.offset),.46,1.28)
-          yaw+=.69*tuck
-          pitch=-.095-1.265*tuck
+          tuck=staged?0:1-smooth(this.space.distance(this.offset),.46,1.28)
+          yaw=.52+.36*tuck
+          pitch=-.27-1.09*tuck
         }
         break
       case 'chisel':
@@ -548,7 +623,7 @@ export class CrewHands{
           // section, held between the hands, inherits the prop's roll.
           y=low*.17*(1-beat)
           if(!this.run){
-            this.run={path:p.pipe,group:loosePipe(p.pipe,false)}
+            this.run={path:p.pipe,group:loosePipe(p.pipe,false,false,undefined,p.pipeStock)}
             finishTool(this.run.group,'pvc')
             root.add(this.run.group)
           }
@@ -570,8 +645,8 @@ export class CrewHands{
         // Draw the loaded blade down and across the body. Roll the wrist
         // on the upstroke so mortar leaves the edge near phase .70.
         const snap=smooth(t,.54,.73)-smooth(t,.74,.98)
-        x=.041+.066*(1-beat);y=-.12+.128*beat+.08*low
-        z=.19-.088*beat;pitch=-.045-.11*snap-.33*low;yaw=.94+.2*beat;roll=.05-.48*snap
+        x=-.044+.044*beat;y=-.043+.084*beat+.085*low
+        z=.086-.074*beat;pitch=-.15-.14*snap-.53*low;yaw=1.27+.11*beat;roll=.05-.48*snap
         break
       }
       case 'mix':
@@ -582,29 +657,70 @@ export class CrewHands{
         pitch=clamp(dy*.62,-.52,.46);yaw=.156
         break
       case 'collect':
-        // Dip the point below the wet surface, lifting the handle clear of the lip.
-        z=.234*(1-beat)-.053*beat;y=.355*(1-beat)-.05*beat;yaw=.18;pitch=-.42-.33*beat
+        // Enter point first, draw the flat through the bed and level the
+        // loaded blade on the way back. The lip passes under the tang.
+        yaw=1.43+.094*beat;pitch=-.12-.82*beat+.34*smooth(t,.54,.75)-.24*smooth(t,.79,1)
+        x=-.094+.11*smooth(t,.45,.72);z=-.032+.046*smooth(t,.44,.74)
+        y=Math.max(-.029-.117*Math.min(1,(p.target.y-.446)/.16),-.006+.116*sin(pitch))
+        if(staged)y=Math.max(y,.447-p.target.y)
         break
       case 'refill':
         z=.09-.076*beat;y=.18-.12*beat;yaw=.23;pitch=-.26;roll=-1.24*beat
         break
-      case 'scoop':case 'cement':case 'empty':case 'tipCement':{
-        const pour=p.action==='empty'||p.action==='tipCement'?beat:0
-        yaw=.24;pitch=clamp((dy+.14)*.91,-.9,.61)
-        roll=-.72*pour;y=.113*(1-beat);z=.114-.105*beat
-        if(p.action==='empty'||p.action==='tipCement')z-=.056*(1-beat)
+      case 'scoop':case 'cement':{
+        // Drive the toe straight along the shaft, then lever the socket
+        // back and clear the rim before turning towards the mixer.
+        const sack=p.action==='cement',drive=smooth(t,.22,.59),lift=smooth(t,.66,.995)
+        const bite=sack?.055:.073
+        pitch=(sack?-1.067:-1.097)-.041*(1-drive)+.55*lift
+        yaw=.32+.16*lift
+        z=.099-.129*drive-.054*lift
+        y=.14-(.14+bite)*drive+(sack?.35:.435)*lift
+        x=.044*(1-drive)
         break
       }
+      case 'empty':case 'tipCement':
+        yaw=.24;pitch=clamp((dy+.14)*.91,-.9,.61)
+        roll=-.72*beat;y=.113*(1-beat);z=.058-.049*beat
+        break
     }
     y-=.053*carry*(1-low);z+=.019*carry
     root.position.add(this.offset.set(x,y,z).applyQuaternion(this.face))
     root.quaternion.setFromEuler(this.turn.set(pitch,yaw,roll,'YXZ')).premultiply(this.face)
+    if(!carrying&&(p.action==='scoop'||p.action==='cement')){
+      const lift=smooth(t,.69,.998)
+      // Lift by the D handle and sweep out, without drawing a metre
+      // of shaft backwards through the driver as it levels.
+      this.offset.copy(tool.right.p).applyQuaternion(root.quaternion)
+      this.seat.set(.191,height-.122,-.247).sub(this.offset)
+      root.position.lerp(this.seat,lift)
+    }
+    if(p.tool==='trowel'&&(carrying||p.action==='collect')){
+      // Establish the hand first. The tool origin is at the far point
+      // of the blade, 34 cm beyond the centre of the wooden handle.
+      const dip=carrying?0:smooth(t,.015,.52)-smooth(t,.72,.99)
+      this.offset.copy(tool.right.p).applyQuaternion(root.quaternion)
+      // A loaded blade travels across the body. Roll the hand only as
+      // the point dips, preserving a straight wrist on the walk.
+      r=.81-.38*dip
+      this.seat.set(.232,height-.257,-.37).sub(this.offset)
+      root.position.lerp(this.seat,1-dip)
+    }
+    if(p.tool==='tower'){
+      // Set the feet down before extending the telescope. Keep both
+      // grips on the fixed chassis during the entire vertical travel.
+      const down=carrying?0:smooth(t,0,.24)
+      root.position.copy(p.target).applyMatrix4(this.inv)
+      root.position.y-=handleHeight
+      root.position.lerp(this.offset.set(0,Math.max(.115,height-handleHeight-.31),-.412),1-down)
+      root.quaternion.identity().slerp(this.face,down)
+    }
     if(carrying&&p.tool==='shovel'){
       // Pivot the long shaft around the D grip as the worker approaches a
       // return. Pushing the blade straight back would put the grip behind
       // the shoulder, so the reach constraint would undo the correction.
       this.offset.copy(tool.right.p).applyQuaternion(root.quaternion)
-      root.position.set(.13-.032*tuck,height-.32+.27*tuck,-.036-.10*tuck).sub(this.offset)
+      root.position.set(.154-.056*tuck,height-.19+.14*tuck,-.221+.09*tuck).sub(this.offset)
     }
     if(cut&&p.chisel){
       this.contact.seat(p.chisel,this.inv,.00045+.003*(1-touch))
@@ -612,7 +728,8 @@ export class CrewHands{
     }
     r=this.right.grasp(root,tool.right,p.tool,r,dt)
     if(tool.left)l=this.left.grasp(root,tool.left,p.tool,l,dt)
-    for(let k=0;k<3;k++){
+    const planted=p.tool==='tower'&&!carrying&&t>=.24
+    for(let k=0;k<3&&!planted;k++){
       this.right.constrain(root,tool.right,r)
       if(tool.left)this.left.constrain(root,tool.left,l)
     }
@@ -621,10 +738,14 @@ export class CrewHands{
     const gloves=tool.left?this.both:this.right.glove
     // Keep the sockets on the prop, including on the way to the mixer.
     // Re-evaluate the measured cutting edge only after the final correction.
+    // Watch places the stock on a moving trolley. Its contact geometry
+    // is in the recorded frame, not at the live shift's mixer position.
+    const scripted=staged&&(p.tool==='shovel'||p.tool==='trowel'||p.tool==='hose')
+    const obstacle=scripted?undefined:this.space
     for(let pass=0;pass<3;pass++){
-      this.right.pose(root,tool.right,r,p.tool,beat,this.model,this.space)
-      if(tool.left)this.left.pose(root,tool.left,l,p.tool,beat,this.model,this.space)
-      if(pass===2||!this.space.resolve(root,this.model,undefined,0,gloves,face))break
+      this.right.pose(root,tool.right,r,p.tool,beat,this.model,obstacle)
+      if(tool.left)this.left.pose(root,tool.left,l,p.tool,beat,this.model,obstacle)
+      if(pass===2||planted||scripted||!this.space.resolve(root,this.model,undefined,0,gloves,face))break
       this.right.constrain(root,tool.right,r)
       if(tool.left)this.left.constrain(root,tool.left,l)
     }

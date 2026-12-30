@@ -7,15 +7,22 @@ export class Input {
   held=false;pressed=false;released=false;jump=false;low=false
   padX=0;padY=0;sensitivity=1
   pointer=-1;stick=-1;trigger=-1
+  driving=false
+  runPointer=-1
   dragging=false
   private sources=new Set<Source>()
   private wantsLock=false
   private captured=false
   private canvas=el('view')
   autoLock=true
+  menuLock=false
+  private recapture=false
+  private consumeClick=false
+  get needsClick(){return this.recapture&&!this.locked&&!this.wantsLock}
   private ladderPress?:{at:number,source:number|'keyboard'}
   placingLadder?:()=>boolean
   interact?:()=>boolean
+  flipHammer?:()=>void
   releaseLoad?:()=>boolean
   private pressLadder(source:number|'keyboard',at:number){
     if(!this.ladderPress&&this.playing())this.ladderPress={source,at}
@@ -53,12 +60,13 @@ export class Input {
     document.addEventListener('pointerlockchange',e=>{
       if(this.locked){
         // A browser can grant a delayed request after the menu has opened.
-        if(!this.wantsLock||!playing()||document.hidden){this.unlock();return}
+        if(!this.wantsLock||!playing()&&!this.menuLock||document.hidden){this.unlock();return}
         this.captured=true
-        this.report('Mouse locked · M to release · Esc for settings · P to pause')
+        this.recapture=false
+        if(playing())this.report('Mouse locked · M to release · Esc for settings · P to pause')
       }else if(this.captured){
         // Browsers can consume Escape to release the pointer. Explicit
-        // releases (M, Alt, panels) clear captured before exiting the lock.
+        // releases (M, panels, focus loss) clear captured before exiting the lock.
         this.captured=this.wantsLock=false
         if(playing()&&!document.hidden&&!document.pointerLockElement){
           lockEscapeAt=e.timeStamp
@@ -76,7 +84,9 @@ export class Input {
         if(!e.repeat)escapePlay()
         return
       }
-      if(e.code==='AltLeft'||e.code==='AltRight'){this.interrupt();this.unlock();return}
+      // A modifier alone must not release the mouse. A real switch of
+      // window or tab still releases on blur/visibilitychange.
+      if(e.code==='AltLeft'||e.code==='AltRight'){this.interrupt();return}
       if(modified(e)||e.defaultPrevented)return
       const target=e.target as HTMLElement|null
       if(target?.closest?.('input, textarea, select, [contenteditable="true"]'))return
@@ -112,6 +122,14 @@ export class Input {
     c.addEventListener('pointerdown',e=>{
       if(!playing()||modified(e)||this.wantsLock&&!this.locked)return
       if(e.pointerType==='mouse'){
+        if(this.needsClick&&this.autoLock&&this.desktopMouse&&e.isTrusted&&e.button===0){
+          // A click used to engage the browser lock must never dig,
+          // discharge a loaded shovel or strike the wall.
+          this.consumeClick=true
+          e.preventDefault()
+          this.requestLock()
+          return
+        }
         if(e.button===2&&this.placingLadder?.()){this.key('CancelLadder');return}
         if(e.button!==2&&e.button!==0)return
         this.dragging=true
@@ -122,14 +140,15 @@ export class Input {
     })
     window.addEventListener('pointerup',e=>{
       if(e.pointerId===this.pointer)this.pointer=-1
-      if(e.pointerType==='mouse'){this.dragging=!!(e.buttons&3);if(!(e.buttons&1))up('mouse')}
+      if(e.pointerType==='mouse'){this.consumeClick=false;this.dragging=!!(e.buttons&3);if(!(e.buttons&1))up('mouse')}
     })
     // Chorded mouse buttons have only one pointerdown and pointerup.
     // Handle a primary click that starts or ends during a right drag.
     c.addEventListener('mousedown',e=>{
-      if(playing()&&e.button===0&&!modified(e)&&(this.locked||this.dragging&&(e.buttons&2)))down('mouse')
+      if(e.button===2&&playing()&&!modified(e)&&!this.placingLadder?.())this.flipHammer?.()
+      if(playing()&&e.button===0&&!this.consumeClick&&!modified(e)&&(this.locked||this.dragging&&(e.buttons&2)))down('mouse')
     })
-    window.addEventListener('mouseup',e=>{if(e.button===0)up('mouse')})
+    window.addEventListener('mouseup',e=>{if(e.button===0){this.consumeClick=false;up('mouse')}})
     document.documentElement.addEventListener('pointerleave',e=>{
       if(e.pointerType==='mouse'&&!this.locked){
         this.dragging=false;up('mouse',true)
@@ -148,7 +167,7 @@ export class Input {
         if(modified(e)){up('mouse',true);return}
         if(!(e.buttons&1))up('mouse')
         if(!(e.buttons&3))this.dragging=false
-        if(!this.locked&&(e.target===c||this.dragging))this.mouseLook(e.movementX,e.movementY)
+        if(!this.locked&&!this.needsClick&&!this.wantsLock&&(e.target===c||this.dragging))this.mouseLook(e.movementX,e.movementY)
       }else if(e.pointerId===this.pointer){
         this.look((e.clientX-tx)*.004*this.sensitivity,(e.clientY-ty)*.004*this.sensitivity)
         tx=e.clientX;ty=e.clientY
@@ -183,10 +202,20 @@ export class Input {
     el('crouch').onclick=()=>{if(playing()){this.low=!this.low;el('crouch').classList.toggle('on',this.low)}}
     const adjust=el('adjust')
     let touchStart=Infinity
-    adjust.onpointerdown=e=>{touchStart=e.pointerType==='touch'?e.timeStamp:Infinity}
-    adjust.onpointercancel=()=>{touchStart=Infinity}
+    adjust.onpointerdown=e=>{
+      touchStart=e.pointerType==='touch'?e.timeStamp:Infinity
+      if(this.driving&&playing()){
+        adjust.setPointerCapture(e.pointerId)
+        this.runPointer=e.pointerId
+        touchStart=-Infinity
+      }
+    }
+    adjust.onpointerup=adjust.onlostpointercapture=e=>{
+      if(this.runPointer===e.pointerId)this.runPointer=-1
+    }
+    adjust.onpointercancel=()=>{touchStart=Infinity;this.runPointer=-1}
     adjust.onclick=e=>{
-      if(playing())this.key(e.timeStamp-touchStart>=500?'KeyZ':'KeyR')
+      if(!this.driving&&touchStart!==-Infinity&&playing())this.key(e.timeStamp-touchStart>=500?'KeyZ':'KeyR')
       touchStart=Infinity
     }
     el('openSettings').onclick=openSettings
@@ -196,7 +225,10 @@ export class Input {
       if(e.pointerId===this.stick)this.releaseStick()
       if(e.pointerId===this.pointer)this.pointer=-1
     })
-    const loseFocus=()=>{if(playing()){this.interrupt();this.clear();this.unlock();openSettings()}}
+    const loseFocus=()=>{
+      if(playing()){this.interrupt();this.clear();this.unlock();openSettings()}
+      else if(this.locked||this.wantsLock)this.unlock()
+    }
     window.addEventListener('blur',loseFocus)
     document.addEventListener('visibilitychange',()=>{if(document.hidden)loseFocus()})
   }
@@ -209,27 +241,39 @@ export class Input {
     return this.allowLock&&typeof this.canvas.requestPointerLock==='function'&&
       (!window.matchMedia||window.matchMedia('(any-pointer: fine)').matches)
   }
-  // Called only when crossing from a menu into play. Releasing the
-  // mouse or declining a request never arms a later click on the wall.
+  // Enter play with a real mouse/keyboard gesture. Escape is reserved
+  // by the browser. After it, offer a fresh click instead of free-look.
   enterPlay(e?:MouseEvent|KeyboardEvent){
-    if(!this.autoLock||!this.desktopMouse||!e?.isTrusted||modified(e))return
+    this.recapture=false
+    if(!this.autoLock||!this.desktopMouse||this.locked||this.wantsLock)return
+    if(!e?.isTrusted||modified(e)||e.type==='keydown'&&(e as KeyboardEvent).code==='Escape'){
+      this.recapture=true
+      this.report('Click to lock the mouse · M for free mouse')
+      return
+    }
     if(e.type==='click'){
       const pointer=e as PointerEvent & {sourceCapabilities?:{firesTouchEvents:boolean}}
       if(pointer.button!==0||pointer.pointerType&&pointer.pointerType!=='mouse'||pointer.sourceCapabilities?.firesTouchEvents)return
-    }else if(e.type!=='keydown'||(e as KeyboardEvent).code==='Escape')return
+    }else if(e.type!=='keydown')return
     if(!this.wantsLock&&!this.locked)this.requestLock()
   }
   private lockFailed(){
     if(!this.wantsLock||this.captured)return
     this.wantsLock=false
-    if(this.playing())this.report('Mouse lock unavailable · move to look, Alt to reposition')
+    this.recapture=this.playing()&&this.autoLock&&this.desktopMouse
+    if(this.playing())this.report('Mouse lock unavailable · click to retry or press M for free mouse')
   }
   toggleLock(){
-    if(this.locked||this.wantsLock){this.unlock();return}
+    if(this.locked||this.wantsLock||this.needsClick){
+      const waiting=this.needsClick
+      this.unlock()
+      if(waiting)this.report('Mouse free · M to lock')
+      return
+    }
     this.requestLock()
   }
   private requestLock(){
-    if(!this.allowLock||!this.playing()||document.hidden||document.pointerLockElement)return
+    if(!this.allowLock||!this.playing()&&!this.menuLock||document.hidden||document.pointerLockElement)return
     this.interrupt()
     this.wantsLock=true
     try{
@@ -238,7 +282,7 @@ export class Input {
     }catch{this.lockFailed()}
   }
   unlock(){
-    this.captured=this.wantsLock=false
+    this.captured=this.wantsLock=this.recapture=false
     if(this.locked){
       this.interrupt();document.exitPointerLock()
       if(this.playing()&&!document.hidden)this.report('Mouse free · M to lock')
@@ -253,7 +297,7 @@ export class Input {
     this.held=this.pressed=this.released=this.dragging=false
   }
   releaseStick(){this.stick=-1;this.padX=this.padY=0;(el('walk').firstElementChild as HTMLElement).style.transform=''}
-  clear(){this.ladderPress=undefined;this.releaseStick();this.keys.clear();this.pointer=-1;this.jump=false;this.cancelUse()}
+  clear(){this.runPointer=-1;this.ladderPress=undefined;this.consumeClick=false;this.releaseStick();this.keys.clear();this.pointer=-1;this.jump=false;this.cancelUse()}
   consume(){this.pressed=this.released=this.jump=false}
   axis(plus:string,minus:string){return Number(this.keys.has(plus))-Number(this.keys.has(minus))}
 }

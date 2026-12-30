@@ -2,7 +2,8 @@ import type { Vector3 } from 'three'
 import {unpackMesh,type InitialWall,type PackedMesh} from './wall-sections'
 import type {WallPlan} from './plan'
 import type { DepthIndex } from './depth-index'
-import type { Bond } from './fracture'
+import type { Bond, Strike } from './fracture'
+import type {BedSite,PackedBed} from './watch/bed'
 
 export interface Request {
   id:number
@@ -11,6 +12,7 @@ export interface Request {
   radius:number
   variants:number
   direction?:Vector3
+  strike?:Strike
 }
 
 export interface Patch extends PackedMesh {
@@ -21,6 +23,53 @@ export interface Patch extends PackedMesh {
 export interface Response {id:number, blows:number, patches:Patch[]}
 
 const createWorker=()=>new Worker(new URL('./impact.worker.ts', import.meta.url),{type:'module'})
+
+// Only the two endpoint states are cached for a replay. Previewing a
+// partially cut wall still validates each tile, including the neighbour
+// channels. The cache and worker are owned by the observer session.
+export type ChasePreview={id:number,field:Bond,cuts:Map<number,[number,number][]>,beds:BedSite[]}
+export type ChaseTile=PackedMesh&{state:Uint32Array,tile:number}
+export type ChaseReply={id:number,tiles:ChaseTile[],beds?:PackedBed[]}
+export function prepareReplay(){
+  let worker:Worker|undefined
+  const queues:Map<number,ChaseTile[]>[]=[]
+  const ready=new Map<number,PackedBed>(),used=new Set<number>()
+  const stop=()=>{worker?.terminate();worker=undefined}
+  if(typeof Worker!=='undefined'&&navigator.hardwareConcurrency>=4){
+    try{
+      worker=createWorker()
+      worker.onerror=worker.onmessageerror=stop
+      worker.onmessage=({data}:MessageEvent<ChaseReply>)=>{
+        if(data.id===-1){stop();return}
+        const cache=queues[data.id]
+        for(const bed of data.beds??[])if(!used.has(bed.id))ready.set(bed.id,bed)
+        for(const patch of data.tiles){
+          const candidates=cache.get(patch.tile)
+          if(candidates)candidates.push(patch)
+          else cache.set(patch.tile,[patch])
+        }
+      }
+    }catch{stop()}
+  }
+  return {
+    take(id:number){
+      const bed=ready.get(id)
+      used.add(id);ready.delete(id)
+      return bed
+    },
+    add(field:Bond,cuts:ChasePreview['cuts'],beds:BedSite[]){
+      const cache=new Map<number,ChaseTile[]>()
+      const id=queues.push(cache)-1
+      try{worker?.postMessage({replay:{id,field,cuts,beds}})}catch{stop()}
+      return (tile:number)=>{
+        const patch=cache.get(tile)?.find(p=>field.patchState(tile,p.state))
+        if(patch)return unpackMesh(patch)
+      }
+    },
+    complete(){worker?.postMessage({replay:null})},
+    dispose(){stop();ready.clear();for(const cache of queues)cache.clear()}
+  }
+}
 
 // Start the stock walls alongside graphics, the frame and the mixing station.
 // Reuse the impact module. No wall, save or editor action waits for a new job.
@@ -106,7 +155,7 @@ function retire(slot:number){
   current.worker.terminate()
   delete slots[slot]
 }
-export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:number, variants:number, direction?:Vector3){
+export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:number, variants:number, direction?:Vector3,strike?:Strike){
   // Late or unavailable worker results use the same generator on the main thread.
   if(unavailable||typeof Worker==='undefined')return
   if(navigator.hardwareConcurrency && navigator.hardwareConcurrency<4)return
@@ -126,7 +175,7 @@ export function prepareImpact(slot:number, field:Bond, point:Vector3, radius:num
     clearTimeout(job.timer)
     job.timer=window.setTimeout(()=>retire(slot),5000)
     const target=edges.get(point)??point
-    job.worker.postMessage({id:job.id,field:field.forecastArea(target),point:target,radius,variants,direction} satisfies Request)
+    job.worker.postMessage({id:job.id,field:field.forecastArea(target),point:target,radius,variants,direction,strike} satisfies Request)
   }catch{
     unavailable=true
     retire(slot)

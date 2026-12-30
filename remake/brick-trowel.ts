@@ -107,8 +107,9 @@ export function brickTrowel(k:PowerKit){
     // Let the paste spread across the steel during the flick, preserving
     // its volume and keeping the bed on the blade until it leaves the lip.
     const spread=1+.09*slide,settle=1-.06*slide
-    mix.position.set(.039*slide,.017*settle,.145-.045*slide)
-    mix.scale.set(spread,settle,1/(spread*settle))
+    const fill=Math.cbrt(s.paste??1)
+    mix.position.set(.039*slide,.017*settle*fill,.145-.045*slide)
+    mix.scale.set(spread,settle,1/(spread*settle)).multiplyScalar(fill)
     tool.end.copy(mix.position)
   }
   tool.right=grip([0,axis,.336],-k.half,0,0,.018,'auxiliary')

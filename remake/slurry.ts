@@ -3,6 +3,7 @@ import * as T from 'three'
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import {clamp} from './plan'
 import {sandFinish, type DepthReader} from './mortar'
+import {wetPaste,servingSpan} from './wet-paste'
 
 type Skin=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
 const {min,max,round,exp,abs,hypot}=Math
@@ -262,7 +263,14 @@ export function clod(){
   }
   g.scale(.024,.017,.032)
   g.computeVertexNormals()
-  const mat=new T.MeshStandardMaterial({color:0x756b5a,roughness:.52})
+  const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    uv.setXY(i,.5+(x+.41*y)/servingSpan,.5+(z-.23*y)/servingSpan)
+  }
+  g.setAttribute('uv',uv)
+  const mat=wetPaste(true)
+  mat.vertexColors=false
   sandFinish(mat)
   const glob=new T.Mesh(g,mat)
   glob.raycast=()=>{}

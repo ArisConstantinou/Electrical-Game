@@ -1,3 +1,4 @@
+import {headerPlans,lintelThickness} from './villa'
 import type {Vector3} from 'three'
 import type {Plan,Solid,WallPlan} from './plan'
 
@@ -25,6 +26,12 @@ export class Physics {
       this.fixed.push(surface({x:w.x-Math.sin(w.yaw)*offset,z:w.z-Math.cos(w.yaw)*offset,
         yaw:w.yaw,w:w.width,d:w.depth,top:w.height}))
     }
+    // The thin steel seat can catch a piece. Fragments thrown clear
+    // of the lip continue to the actual floor on either side.
+    for(const {base,spec:w} of headerPlans(plan)){
+      this.fixed.push(surface({x:w.x-Math.sin(w.yaw)*w.depth/2,z:w.z-Math.cos(w.yaw)*w.depth/2,
+        yaw:w.yaw,w:w.width+.244,d:w.depth+.058,base:base-lintelThickness,top:base}))
+    }
     for(const b of solids)if(b.bearing===true&&!b.movable)this.fixed.push(surface(b))
     this.surfaces=this.fixed
     this.sync()
@@ -46,7 +53,7 @@ export class Physics {
     this.surfaces=this.fixed.concat(this.movable.map(surface))
     this.revision++
   }
-  frame(wall?:WallPlan){return new ContactFrame(this,wall)}
+  frame(wall?:WallPlan,base=0){return new ContactFrame(this,wall,base)}
 
   // A body contacts a top only from above. In particular, a deployed
   // platform cannot pull a fragment up from the floor underneath it.
@@ -123,7 +130,7 @@ export class ContactFrame {
   private s:number
   x=0;z=0;vx=0;vz=0;bottom=0
   get revision(){return this.physics.revision}
-  constructor(private physics:Physics,wall?:WallPlan){
+  constructor(private physics:Physics,wall?:WallPlan,readonly base=0){
     this.ox=wall?.x??0;this.oz=wall?.z??0
     this.c=Math.cos(wall?.yaw??0);this.s=Math.sin(wall?.yaw??0)
   }
@@ -131,8 +138,8 @@ export class ContactFrame {
     const {c,s,ox,oz}=this
     this.x=ox+c*p.x+s*p.z;this.z=oz+c*p.z-s*p.x
     this.vx=c*v.x+s*v.z;this.vz=c*v.z-s*v.x
-    this.bottom=p.y-below
-    const floor=this.physics.resolve(this,previousBottom,r,bounce)
+    this.bottom=this.base+p.y-below
+    const floor=this.physics.resolve(this,previousBottom+this.base,r,bounce)-this.base
     p.x=c*(this.x-ox)-s*(this.z-oz);p.z=c*(this.z-oz)+s*(this.x-ox)
     v.x=c*this.vx-s*this.vz;v.z=c*this.vz+s*this.vx
     return floor

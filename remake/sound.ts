@@ -36,6 +36,7 @@ const impacts = new Map<string, Layer[]>([
   ['equip', [[540, .19, .14], [1860, .075, .05, .06]]],
   ['done', [[610, .33, .12], [2400, .14, .08, .086], [780, .2, .13, .1]]],
   ['crewCrumble', [[395, .064, .19], [1080, .036, .13, .04]]],
+  ['mason', [[206,.078,.32],[1260,.036,.24],[3490,.023,.13,.009]]],
   ['crumble', [[450, .23, .21], [1250, .105, .17, .05], [2730, .05, .12, .13]]],
 ])
 
@@ -50,6 +51,8 @@ export class SiteSound {
   private motor?: Voice
   private tool = ''
   private scoop = 0
+  private speech?: Voice
+  private decoding = new Set<string>()
   private last = new Map<string, number>()
 
   get enabled() { return this.on }
@@ -79,7 +82,7 @@ export class SiteSound {
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
   }
 
-  update(dt: number, activeTool: string, mixing=false, listener?:{x:number,z:number,yaw:number}, crew?:CrewOrders, loaded=true): void {
+  update(dt: number, activeTool: string, mixing=false, listener?:{x:number,z:number,yaw:number}, crew?:Pick<CrewOrders,'hammering'|'hammerSource'>, loaded=true): void {
     if (!this.on || !this.ctx) return
     if (this.ctx.state !== 'running') { this.stop(); return }
     if (activeTool === 'shovel') {
@@ -106,6 +109,32 @@ export class SiteSound {
         ? this.play(clip, .1, rate, filter ?? 850)
         : this.play(clip, level, rate, filter)
     }
+  }
+
+  // Use the site's audio session so spoken cues obey the same mute,
+  // focus and gesture rules as the tools. Never queue a call for later.
+  speak(id: string, encoded: string, rate: number): boolean {
+    const ctx = this.ctx
+    if (!this.on || !ctx || ctx.state !== 'running') return false
+    const key = 'speech/' + id
+    const clip = this.clips.get(key)
+    if (!clip) {
+      if (!this.decoding.has(key)) {
+        this.decoding.add(key)
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+        void ctx.decodeAudioData(bytes.buffer).then(audio => this.clips.set(key, audio))
+          .catch(() => console.warn('Cannot decode speech', id))
+      }
+      return false
+    }
+    this.hush()
+    this.speech = this.play(clip, .82, rate, undefined, clip.duration / rate)
+    return true
+  }
+
+  hush(): void {
+    if (this.speech && this.voices.has(this.speech)) this.release(this.speech)
+    this.speech = undefined
   }
 
   effect(id: string, strength=1): void {
@@ -165,6 +194,7 @@ export class SiteSound {
 
   stop(): void {
     this.motors?.stop()
+    this.speech = undefined
     this.mixer=undefined
     for (const voice of this.voices) this.release(voice)
     this.motor = undefined

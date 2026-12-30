@@ -11,8 +11,8 @@ import type {World} from '../remake/world'
 
 // Real wall, tools and installation. Simulate arrival and a mixed pail here;
 // movement and mixing have separate tests.
-export function site(count:number,height=1.9,width=2.4){
-  const spec={...initialPlan.walls[0],x:.37,z:-.85,width,height,yaw:.73}
+export function site(count:number,height=1.9,width=2.4,depth=initialPlan.walls[0].depth){
+  const spec={...initialPlan.walls[0],x:.37,z:-.85,width,height,depth,yaw:.73}
   const plan={...initialPlan,walls:[spec],outlets:[{...initialPlan.outlets[0],x:.89,y:.76,rise:.4,run:.19}]}
   const body=new Masonry(spec.width,spec.height,spec.depth,821+spec.id*71)
   const scene=new T.Scene(),root=new T.Group(),objects=new T.Group()

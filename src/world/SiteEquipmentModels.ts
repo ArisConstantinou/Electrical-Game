@@ -7,25 +7,28 @@ import { attribute, mix, texture as sampleTexture, uv, vec3 } from 'three/tsl';
 // Photo-led, editable assemblies: pressed shells, bent tubes and lathed parts.
 type V = readonly [number, number, number];
 const paint = (color:number,roughness=.38,metalness=.32) => new THREE.MeshStandardMaterial({color,roughness,metalness});
-const paintedSteelScan = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/site-materials/rusty_metal_03-diff-1k.jpg`);
-paintedSteelScan.colorSpace = THREE.SRGBColorSpace;
-paintedSteelScan.wrapS = paintedSteelScan.wrapT = THREE.RepeatWrapping;
-paintedSteelScan.anisotropy = 4;
-const curedMortarScan = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/site-materials/concrete-albedo-512.webp`);
-curedMortarScan.colorSpace = THREE.SRGBColorSpace;
-curedMortarScan.wrapS = curedMortarScan.wrapT = THREE.RepeatWrapping;
-curedMortarScan.anisotropy = 4;
-const wornMixerDrumScan = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/site-materials/mixer-drum-worn-orange.webp`);
-wornMixerDrumScan.colorSpace = THREE.SRGBColorSpace;
-wornMixerDrumScan.wrapS = wornMixerDrumScan.wrapT = THREE.RepeatWrapping;
-// Lathe UVs devote half their V range to each side of the folded shell.
-wornMixerDrumScan.repeat.set(1, 2);
-wornMixerDrumScan.anisotropy = 8;
+// Texture loading belongs to the assembly that actually uses the scan.
+// A wheelbarrow with a site-supplied finish needs no mixer textures.
+function surfaceScan(file:string,drum=false){
+  let scan:THREE.Texture|undefined;
+  return ()=>{
+    if(scan)return scan;
+    scan=new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/site-materials/${file}`);
+    scan.colorSpace=THREE.SRGBColorSpace;
+    scan.wrapS=scan.wrapT=THREE.RepeatWrapping;
+    scan.anisotropy=drum?8:4;
+    if(drum)scan.repeat.set(1,2);
+    return scan;
+  };
+}
+const paintedSteelScan=surfaceScan('rusty_metal_03-diff-1k.jpg');
+const curedMortarScan=surfaceScan('concrete-albedo-512.webp');
+const wornMixerDrumScan=surfaceScan('mixer-drum-worn-orange.webp',true);
 function wornPowderCoat(color:number, withVertexColor=false):MeshStandardNodeMaterial {
   const base = new THREE.Color(color);
   const material = new MeshStandardNodeMaterial({roughness:.76,metalness:.18});
   material.name = 'Powder-coated steel with photographed site wear';
-  const photographedWear = mix(vec3(1), sampleTexture(paintedSteelScan, uv()).rgb, .60);
+  const photographedWear = mix(vec3(1), sampleTexture(paintedSteelScan(), uv()).rgb, .60);
   const surface = vec3(base.r,base.g,base.b).mul(photographedWear);
   material.colorNode = withVertexColor ? surface.mul(attribute<'vec3'>('color','vec3')) : surface;
   return material;
@@ -103,7 +106,7 @@ function addMixerMortarWear(drum:THREE.Group):void {
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
   geometry.setIndex(indices);geometry.computeVertexNormals();
-  const material=new THREE.MeshStandardMaterial({map:curedMortarScan,color:0xb6aea3,roughness:1,metalness:0,transparent:true,opacity:.66,depthWrite:false,side:THREE.DoubleSide});
+  const material=new THREE.MeshStandardMaterial({map:curedMortarScan(),color:0xb6aea3,roughness:1,metalness:0,transparent:true,opacity:.66,depthWrite:false,side:THREE.DoubleSide});
   material.forceSinglePass=true;
   const wear=mesh(drum,'irregular cured mortar film inside drum',geometry,material);
   wear.castShadow=false;
@@ -137,9 +140,9 @@ export function setWheelbarrowFill(model:WheelbarrowModel,fraction:number):void 
   }
   p.needsUpdate=true;geo.computeVertexNormals();geo.computeBoundingSphere();
 }
-export function createWheelbarrow():WheelbarrowModel {
+export function createWheelbarrow(trayMaterial?:THREE.Material):WheelbarrowModel {
   const root=group('ready-mortar-wheelbarrow'),yellow=paint(0xe2b02e,.7,.18),frame=paint(0x252c29,.72,.25),rubber=paint(0x171b19,.9,0),silver=paint(0xa8afab,.48,.62);
-  mesh(root,'pressed-yellow-tray',trayShell(),wornPowderCoat(0xe2b02e));
+  mesh(root,'pressed-yellow-tray',trayShell(),trayMaterial??wornPowderCoat(0xe2b02e));
   const rim:V[]=Array.from({length:80},(_,i)=>trayPoint(i/80*Math.PI*2,.361,.493,.705).toArray() as [number,number,number]);
   tube(root,'rolled-yellow-safety-rim',rim,.007,yellow,true);
   for(const s of [-1,1]){
@@ -197,7 +200,7 @@ export function createConcreteMixer():THREE.Group {
   for(let i=0;i<=64;i++)for(let j=0;j<profile.length;j++)colors.push(...new THREE.Color(j<=11?0xffffff:0x883f25).toArray());
   shell.geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   shell.material=new THREE.MeshStandardMaterial({name:'Worn orange steel with cured mortar and exposed oxidation',
-    map:wornMixerDrumScan,vertexColors:true,roughness:.86,metalness:.12,side:THREE.DoubleSide});
+    map:wornMixerDrumScan(),vertexColors:true,roughness:.86,metalness:.12,side:THREE.DoubleSide});
   addMixerMortarWear(drum);
   torus(drum,'rolled-open-mouth',.247,.009,orange,[0,.367,0]);
   torus(drum,'welded-shell-seam',.348,.005,orange,[0,-.025,0]);

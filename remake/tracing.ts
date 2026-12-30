@@ -187,7 +187,9 @@ export function tracePipe(start:XY,end:XY,width:number,height:number,depth:Read,
   if(to)points.push(...stem(to).reverse())
   if(points.length<2||points[0].distanceTo(points.at(-1)!)<.035)return {path:[],error:'Choose two different ends'}
   let blocked:XY|undefined
-  for(const span of [16,10,6,3]){
+  // A chipped web can project into the inside of a turn. Try a more
+  // local fillet last, with the same full-width clearance check.
+  for(const span of [16,10,6,3,2]){
     const path=bend(points,span,from?4:0,to?4:0)
     blocked=obstruction(path,verify)
     if(!blocked)return {path,error:''}

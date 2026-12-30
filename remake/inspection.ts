@@ -105,7 +105,7 @@ export class Inspection {
       e.preventDefault()
       if(!points.size)start()
       const pan=e.button!==0||e.shiftKey
-      stage.setPointerCapture(e.pointerId)
+      if(!document.pointerLockElement)stage.setPointerCapture(e.pointerId)
       points.set(e.pointerId,{x:e.clientX,y:e.clientY,pan})
       stage.classList.toggle('panning',pan||points.size>1)
     }

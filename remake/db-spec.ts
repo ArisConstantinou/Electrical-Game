@@ -52,14 +52,14 @@ export type DBSample={x:number,y:number,required:number}
 export type DBSurvey={cursor:number,total:number,missing:number,caseMissing:number,progress:number}
 export const newSurvey=():DBSurvey=>({cursor:0,total:0,missing:0,caseMissing:0,progress:0})
 
-// Coarse passes open the two volumes first, then check every five
-// millimetres on the live fractured surface for slivers and mortar lips.
+// A 4.5 mm survey can straddle the sloping remnant of a 6 mm clay
+// cell. Probe at least twice per cell, more densely behind the cabinet.
 // No list of thousands of points in saves. A reload surveys from scratch.
 export function dbSurvey(d:DBSite,s:DBSurvey):DBSample|string|undefined{
   const {wall:w,back}=d
   const top=d.y+high,mouth=d.y-high
   const scans=[{from:top,to:mouth,w:half,pitch:.030},{from:mouth,to:.024,w:dbHalf,pitch:.035},
-    {from:top,to:mouth,w:half,pitch:.0045},{from:mouth,to:.024,w:dbHalf,pitch:.005}]
+    {from:top,to:mouth,w:half,pitch:.0022},{from:mouth,to:.024,w:dbHalf,pitch:.003}]
   const counts=scans.map(a=>{
     const nx=Math.ceil(2*a.w/a.pitch)+1,ny=Math.ceil((a.from-a.to)/a.pitch)+1
     return {nx,ny,n:nx*ny}

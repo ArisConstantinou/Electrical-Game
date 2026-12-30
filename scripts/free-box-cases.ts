@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { initialPlan } from '../remake/plan'
+import {ports} from '../remake/ports'
 import { Work } from '../remake/work'
 import {toolTexture} from '../remake/tool-finish'
 import type { Aim, Wall, World } from '../remake/world'
@@ -78,6 +79,24 @@ function installedTile(wall:Wall){
 }
 
 export function freeBoxCases(){
+  // Photo 3903. Snapping is mirrored in rear-wall work, including
+  // which of the two ends of the bank remains available for PVC.
+  for(const back of [false,true]){
+    const f=fixture(),bank=f.work.boxes
+    bank.gang=2;f.tap('box',0,back)
+    bank.gang=1;f.tap('box',.132,back);f.tap('box',.224,back)
+    check(bank.items.length===3&&Math.abs(bank.items[1].x-.125)<1e-8&&Math.abs(bank.items[2].x-.215)<1e-8,'2+1+1 snap '+JSON.stringify(bank.save()))
+    const free=()=>bank.items.slice().sort((a,b)=>a.x-b.x).map(b=>ports(b).filter(p=>p.normal.x!==0).length).join()
+    check(free()==='2,0,2','coupled sockets offered to PVC')
+    check(ports(bank.items[0]).filter(p=>p.normal.x).every(p=>p.normal.x<0),'wrong side reserved')
+    bank.restore(JSON.parse(JSON.stringify(bank.save())))
+    check(free()==='2,0,2','couplers lost on reload')
+    bank.remove(f.aim(.125,back))
+    check(free()==='4,4','couplers not released')
+    f.tap('box',.125,back)
+    check(free()==='2,0,2','cannot reinsert middle case')
+  }
+
   const {work,wall,aim,tap}=fixture()
   tap('box',-.9)
   check(work.boxes.items.length===0,'box fitted on uncut clay')

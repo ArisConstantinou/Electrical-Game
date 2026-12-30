@@ -5,7 +5,7 @@ import {bedding} from './mortar'
 import {Film} from './slurry'
 import {disposeGroup,type Aim,type Wall} from './world'
 import {widthOf} from './plan'
-import {covers,halfWidth,type Box} from './ports'
+import {covers,halfWidth,joined,jointGap,sideBit,type Box} from './ports'
 import {occupiedByFixture} from './house/renovation'
 import type {XY} from './tracing'
 import type {Work} from './work'
@@ -61,15 +61,51 @@ export class FreeBoxes{
   touches(wall:Wall,p:XY,h:number){
     return this.items.some(b=>b.wall===wall&&!b.back&&Math.abs(p.x-b.x)<h+halfWidth(b)+.004&&Math.abs(p.y-b.y)<.078)
   }
-  private draft(hit:Aim,gang=this.gang):Box{
+  private draft(hit:Aim,gang=this.gang,snap=false):Box{
     const {x,y}=hit.local
-    return {wall:hit.wall,back:hit.back,id:this.next,x,y,gang}
+    const b:Box={wall:hit.wall,back:hit.back,id:this.next,x,y,gang}
+    if(!snap)return b
+    let best=.024
+    for(const a of this.items){
+      if(a.wall!==b.wall||a.back!==b.back||a.angle)continue
+      const centre=a.x+Math.sign(x-a.x)*(halfWidth(a)+halfWidth(b)+jointGap)
+      const error=Math.hypot(x-centre,y-a.y)
+      if(error<best){best=error;b.x=centre;b.y=a.y}
+    }
+    return b
+  }
+  // Derived on placement, removal and restore. Never trust a saved port mask.
+  private couple(b:Box){
+    let mask=0
+    for(const a of this.items)if(joined(a,b))mask|=sideBit(b,a.x-b.x)
+    b.coupled=mask||undefined
+  }
+  private fitCouplers(b:Box):FitCheck|undefined{
+    const pvc=this.work.pvc
+    for(const a of this.items){
+      if(a.wall!==b.wall||a.back!==b.back||Math.abs(a.y-b.y)>.074)continue
+      const gap=Math.abs(a.x-b.x)-halfWidth(a)-halfWidth(b)
+      if(gap>=.028)continue
+      if(!joined(a,b)||a.angle||b.angle)return fail('Align the side sockets or leave 28 mm')
+      const side=sideBit(a,b.x-a.x)===2?'R':'L'
+      if([...pvc.used(a.id),...(pvc.reserved?.(a.id)??[])].some(port=>port.startsWith(side)))
+        return fail('Side socket already in use')
+      const sign=Math.sign(b.x-a.x)
+      for(const dy of [-.017,.017])for(let i=1;i<8;i++)for(const v of [-.008,0,.008]){
+        const x=a.x+sign*(halfWidth(a)+i*.002),y=b.y+dy+v
+        if(!b.back&&b.wall.frontAt?.(x,y)||b.wall.body.contactDepth(x,y,b.back)<.030)
+          return fail('Clear both side sockets',{x,y})
+      }
+    }
+    this.couple(b)
   }
   private check(b:Box,crew=false){
     const h=halfWidth(b),{work}=this
     if(work.db?.occupies(b.wall,b.x,b.y,b.back,h+.015))return fail('DB-01 in the way')
     if(this.items.some(a=>a.wall===b.wall&&a.back===b.back&&Math.abs(a.x-b.x)<halfWidth(a)+h+.004&&Math.abs(a.y-b.y)<.078))
       return fail('Another box occupies this recess')
+    const blocked=this.fitCouplers(b)
+    if(blocked)return blocked
     if(!b.back){
       for(const [i,o] of work.outlets.entries()){
         if(o.wall!==b.wall.spec.id)continue
@@ -88,17 +124,17 @@ export class FreeBoxes{
     if(!hit||this.over){
       if(this.over){
         const ports=this.work.pvc.used(this.over.id)
-        this.feedback=this.over.gang+'G · '+(ports.length?ports.length+' connected · L for PVC':'Click to lift')
+        this.feedback=this.over.gang+'G · '+(this.over.coupled?'Joined · ':'')+(ports.length?ports.length+' connected · L for PVC':'Click to lift')
         this.fraction=1
       }
       this.outline.update(null,this.gang,false)
       return
     }
-    const b=this.draft(hit),fit=this.check(b)
+    const b=this.draft(hit,this.gang,true),fit=this.check(b)
     const collision=fit.error?'':this.work.pvc.boxConflict(b)
-    this.feedback=fit.error||collision||(this.work.pvc.endsAt(b).length?'Click to fit and connect PVC':'Click to fit · '+b.gang+'G')
+    this.feedback=fit.error||collision||(b.coupled?'Join '+b.gang+'G · 20 / 16 mm':this.work.pvc.endsAt(b).length?'Click to fit and connect PVC':'Click to fit · '+b.gang+'G')
     this.fraction=collision?0:fit.fraction
-    this.outline.update(hit,b.gang,!fit.error&&!collision,fit.problem)
+    this.outline.update({...hit,local:new Vector3(b.x,b.y,hit.local.z)},b.gang,!fit.error&&!collision,fit.problem)
   }
   private rebuild(b:Box){
     const old=this.art.get(b.id)
@@ -138,17 +174,19 @@ export class FreeBoxes{
     const result=this.work.pvc.refit(b)
     if(result.error)return {error:result.error}
     this.next++;this.items.push(b);this.rebuild(b)
+    for(const a of this.items)if(joined(a,b))this.couple(a)
     return {box:b,error:'',count:result.count}
   }
   place(hit:Aim){
-    const b=this.draft(hit),result=this.fitBox(b)
+    const b=this.draft(hit,this.gang,true),result=this.fitBox(b)
     if(result.error)return result.error
     this.show(hit)
+    if(b.coupled)return b.gang+'G joined · 20 / 16 mm'
     return b.gang+'G box seated · '+(result.count?result.count+' PVC connected':'L to connect PVC')
   }
-  seatCrew(hit:Aim,gang:1|2){
+  seatCrew(hit:Aim,gang:1|2,joined=false){
     const b=this.draft(hit,gang)
-    b.angle=b.id%2?.059:-.059;b.mortar=0;b.levelled=false
+    b.angle=joined?0:b.id%2?.059:-.059;b.mortar=0;b.levelled=false
     return this.fitBox(b)
   }
   private makeBed(b:Box,ports:string[],record?:number[]){
@@ -162,7 +200,7 @@ export class FreeBoxes{
       if(!back&&w.frontAt?.(a,v))return 0
       return Math.min(w.spec.depth,w.body.contactDepth(a,v,back))
     }
-    const mesh=bedding({wall:w.spec.id,x,y,gang:b.gang},read,ports)
+    const mesh=bedding({wall:w.spec.id,x,y,gang:b.gang},read,ports,b.coupled)
     mesh.position.set(x,y,back?-w.spec.depth:0)
     mesh.rotation.set(0,back?Math.PI:0,b.angle??0)
     w.objects.add(mesh)
@@ -235,12 +273,13 @@ export class FreeBoxes{
     const bed=this.beds.get(b.id)
     if(bed){disposeGroup(bed.mesh);this.beds.delete(b.id)}
     this.items.splice(this.items.indexOf(b),1);this.art.delete(b.id)
+    for(const a of this.items)if(joined(a,b))this.couple(a)
     if(!this.items.some(a=>a.wall===b.wall))b.wall.boxDepth=undefined
     this.show(hit)
     return 'Box lifted · recess preserved'
   }
   save():SavedBox[]{
-    return this.items.map(({wall,...b})=>{
+    return this.items.map(({wall,coupled:_,...b})=>{
       const film=b.mortar&&b.mortar<1?this.beds.get(b.id)?.film?.save():undefined
       return {...b,wall:wall.spec.id,...(film?{film}:{})}
     })
@@ -253,6 +292,7 @@ export class FreeBoxes{
     for(const b of this.items)b.wall.boxDepth=undefined
     this.art.clear();this.items=[];this.next=1
     if(!Array.isArray(saved))return
+    const beds:{box:Box,record?:number[]}[]=[]
     for(const data of saved){
       const wall=this.work.world.walls.find(w=>w.spec.id===data?.wall)
       if(!wall||!Number.isSafeInteger(data.id)||data.id<1||this.art.has(data.id)||typeof data.back!=='boolean'||
@@ -262,8 +302,10 @@ export class FreeBoxes{
       if(b.angle!==undefined&&(!Number.isFinite(b.angle)||Math.abs(b.angle)>.06))continue
       if(b.mortar!==undefined&&(!Number.isFinite(b.mortar)||b.mortar<0||b.mortar>1))continue
       if(this.check(b).error)continue
-      this.items.push(b);this.next=Math.max(this.next,b.id+1);this.rebuild(b)
-      if(b.mortar)this.makeBed(b,this.work.pvc.used(b.id),Array.isArray(film)&&film.every(Number.isFinite)?film:undefined)
+      this.items.push(b);for(const a of this.items)if(joined(a,b))this.couple(a)
+      this.next=Math.max(this.next,b.id+1);this.rebuild(b)
+      if(b.mortar)beds.push({box:b,record:Array.isArray(film)&&film.every(Number.isFinite)?film:undefined})
     }
+    for(const {box,record} of beds)this.makeBed(box,this.work.pvc.used(box.id),record)
   }
 }

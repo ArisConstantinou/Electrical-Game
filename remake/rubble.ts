@@ -14,14 +14,17 @@ export function fragments(wall:Bond,loss:Loss,radius:number){
   const row=wall.nx*32
   for(const detached of [true,false]){
     const left=new Set(detached?loss.detached:loss.crushed)
+    // A cut foam seam releases no hard mortar shards. The tightly
+    // interlocked vertical returns are ceramic.
+    if(wall.upright)for(const key of left)if(wall.foam(Math.floor(key/row)))left.delete(key)
     for(const start of left){
-      const mortar=wall.mortar((start>>>5)%wall.nx,Math.floor(start/row))
+      const mortar=!wall.upright&&wall.mortar((start>>>5)%wall.nx,Math.floor(start/row))
       const limit=detached?1200:groups.length%3===1?6:Math.max(32,Math.round(128*radius/.038))
       const cells=[start]
       left.delete(start)
       const take=(key:number)=>{
         if(cells.length>=limit||!left.has(key))return
-        if(wall.mortar((key>>>5)%wall.nx,Math.floor(key/row))!==mortar)return
+        if(!wall.upright&&wall.mortar((key>>>5)%wall.nx,Math.floor(key/row))!==mortar)return
         left.delete(key)
         cells.push(key)
       }
@@ -39,7 +42,9 @@ export function fragments(wall:Bond,loss:Loss,radius:number){
   return groups
 }
 
+export type RubbleFrame={wall:Bond,contacts?:ContactFrame,matrix:T.Matrix4}
 interface Body {
+  frame:RubbleFrame
   geometry:number
   instance:number
   vertices:Float32Array
@@ -92,7 +97,7 @@ export function dustCloud(legacy:T.ShaderMaterialParameters){
   return new T.Mesh(geometry,mat)
 }
 
-function contactShadow(){
+export function contactShadow(){
   if(usingWebGPU()){
     const mat=translucent(),p=uv().mul(2).sub(1)
     mat.toneMapped=false
@@ -130,8 +135,8 @@ export class Plates {
   private serial=0
   private used=0
   private moving=false
-  private revision=0
-  constructor(group:T.Group,private wall:Bond,private contacts?:ContactFrame){
+  private seed=0
+  constructor(group:T.Object3D){
     this.batch.name='Broken brick faces and detached webs'
     this.batch.raycast=()=>{}
     this.batch.castShadow=this.batch.receiveShadow=true
@@ -149,10 +154,16 @@ export class Plates {
     this.contact.frustumCulled=false
     group.add(this.batch,this.contact)
   }
-  private random(){return grain(++this.serial,this.wall.seed,761)}
-  emit(cells:number[],mortar:boolean,rear:boolean){
+  private random(){return grain(++this.serial,this.seed,761)}
+  reset(){
+    for(const item of this.items)this.batch.deleteGeometry(item.geometry)
+    this.items.length=this.used=this.serial=this.contact.count=0
+    this.moving=false
+  }
+  emit(cells:number[],mortar:boolean,rear:boolean,frame:RubbleFrame,side=0){
     this.moving=true
-    const piece=flake(this.wall,cells,mortar)
+    this.seed=frame.wall.seed
+    const piece=flake(frame.wall,cells,mortar)
     const shape=piece.geometry, vertices=shape.attributes.position.array as Float32Array
     const n=vertices.length/3, batch=this.batch
     while(this.items.length>=limit||this.used+n>capacity-3){
@@ -166,9 +177,11 @@ export class Plates {
     const d=shape.boundingBox!.getSize(new T.Vector3())
     const radius=shape.boundingSphere!.radius+shape.boundingSphere!.center.length()
     const position=piece.center, direction=rear?-1:1
-    position.z=(rear?-this.wall.depth:0)+direction*(radius+.014)
+    if(side)position.x=side*(frame.wall.width/2+radius+.004)
+    else position.z=(rear?-frame.wall.depth:0)+direction*(radius+.014)
     position.y=Math.max(radius,position.y)
     const velocity=new T.Vector3((this.random()-.5)*.81,this.random()*.54-.21,direction*(.58+.59*this.random()))
+    if(side)velocity.set(side*Math.abs(velocity.z),velocity.y,velocity.x)
     const rotation=new T.Quaternion()
     const yaw=(this.random()-.5)*Math.PI
     const landing=new T.Quaternion().setFromEuler(this.angle.set(
@@ -176,14 +189,11 @@ export class Plates {
       yaw,d.x<Math.min(d.z,d.y)?Math.PI/2:0,'YXZ'))
     const footprint=new T.Vector3(d.x<Math.min(d.z,d.y)?d.y:d.x,yaw,d.z<Math.min(d.x,d.y)?d.y:d.z)
     const spin=new T.Vector3(this.random()-.5,this.random()-.5,this.random()-.5).multiplyScalar(3.2)
-    this.items.push({geometry,instance,vertices,position,velocity,rotation,spin,landing,radius,rest:false,floor:false,surface:0,below:0,volume:piece.volume,footprint})
-    batch.setMatrixAt(instance,this.matrix.makeTranslation(position))
+    this.items.push({frame,geometry,instance,vertices,position,velocity,rotation,spin,landing,radius,rest:false,floor:false,surface:0,below:0,volume:piece.volume,footprint})
+    batch.setMatrixAt(instance,this.matrix.makeTranslation(position).premultiply(frame.matrix))
     shape.dispose()
   }
-  update(dt:number){
-    const revision=this.contacts?.revision??0
-    const wake=revision!==this.revision
-    this.revision=revision
+  update(dt:number,wake:boolean){
     if(!this.moving&&!wake)return
     this.moving=false
     const steps=substeps(dt), h=dt/steps
@@ -203,7 +213,7 @@ export class Plates {
         let support=0
         for(let i=0;i<a.length;i+=3)support=Math.max(support,-m[1]*a[i]-m[5]*a[i+1]-m[9]*a[i+2])
         b.below=support
-        b.surface=this.contacts?.hit(p,v,b.radius*.65,support,previous)??0
+        b.surface=b.frame.contacts?.hit(p,v,b.radius*.65,support,previous)??0
         b.floor=p.y<=b.surface+support
         if(!b.floor)continue
         p.y=b.surface+support
@@ -212,11 +222,11 @@ export class Plates {
         if(v.lengthSq()<.0006&&q.angleTo(b.landing)<.012)b.rest=true
       }
       if(!b.rest)this.moving=true
-      if(active)this.batch.setMatrixAt(b.instance,this.matrix.makeRotationFromQuaternion(q).setPosition(p))
+      if(active)this.batch.setMatrixAt(b.instance,this.matrix.makeRotationFromQuaternion(q).setPosition(p).premultiply(b.frame.matrix))
       if(b.floor){
         const {x,y,z}=b.footprint
         this.shade.makeRotationY(y).scale(this.base.set(x*1.52,1,z*1.52)).setPosition(p.x,b.surface+.001,p.z)
-        this.contact.setMatrixAt(shades++,this.shade)
+        this.contact.setMatrixAt(shades++,this.shade.premultiply(b.frame.matrix))
       }
     }
     this.contact.count=shades

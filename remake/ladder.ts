@@ -3,6 +3,7 @@ import {makeStepFrame} from './step-frame'
 import {StepPreview} from './step-preview'
 import {blockedStep} from './step-clearance'
 import {toLocal,solidLocal,type Solid} from './plan'
+import {villaLayout} from './villa'
 import type {World} from './world'
 
 const height=.78, width=.54, depth=.70
@@ -60,7 +61,7 @@ export class Ladder {
       if(b){this.place(b);return}
     }
     if(this.world.plan.finished)return
-    for(const [x,z] of [[-1.84,-1.07],[-1.85,1.15],[1.68,1.94],[-3.61,1],[3.3,1.2]]){
+    for(const [x,z] of villaLayout(this.world.plan)?[[-1.42,-2.8],[.08,1.3]]:[[-1.84,-1.07],[-1.85,1.15],[1.68,1.94],[-3.61,1],[3.3,1.2]]){
       const b=this.candidate(x,z,0)
       if(b){this.place(b);return}
     }
@@ -351,6 +352,13 @@ export class Ladder {
     this.lastSide=this.facing
     this.lockForward=!down&&forward>.1
   }
+  get canClimb(){
+    if(this.busy||!this.near)return false
+    const b=this.deck!,p=this.world.player
+    if(Math.hypot(p.x-b.x,p.z-b.z)>1.35)return false
+    this.align(b)
+    return cos(p.yaw-this.facing)>.54&&this.approachClear()
+  }
   advance(dt:number,forward:number,right:number,jump:boolean,low:boolean,sound?:(id:string)=>void){
     const p=this.world.player
     if(forward<.1||abs(right)>.2||jump)this.lockForward=false
@@ -358,8 +366,7 @@ export class Ladder {
     if(!this.motion&&jump&&this.near&&!low&&forward>.35&&abs(right)<.45){
       const b=this.deck!
       const range=Math.hypot(p.x-b.x,p.z-b.z)
-      this.align(b)
-      if(range<=1.35&&cos(p.yaw-this.facing)>.54&&this.approachClear()){
+      if(this.canClimb){
         this.begin('up')
       }else if(range<=1.35)return true
     }

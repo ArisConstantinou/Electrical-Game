@@ -23,7 +23,7 @@ export class ClipboardLook {
       this.x=e.clientX
       this.y=e.clientY
       surface.classList.add('looking-around')
-      surface.setPointerCapture(e.pointerId)
+      if(!document.pointerLockElement)surface.setPointerCapture(e.pointerId)
       if(!input.autoLock||!input.desktopMouse||document.pointerLockElement)return
       // Relative motion is optional. The pointer capture also works in an
       // embedded browser, or when the player prefers the free cursor.
@@ -41,7 +41,10 @@ export class ClipboardLook {
       if(e.pointerId!==this.pointer)return
       e.stopPropagation()
       if(invalid(e)){stop();return}
-      if(this.locked)return
+      if(this.locked||document.pointerLockElement){
+        if(!this.locked)input.mouseLook(e.movementX,e.movementY)
+        return
+      }
       input.mouseLook(e.clientX-this.x,e.clientY-this.y)
       this.x=e.clientX
       this.y=e.clientY

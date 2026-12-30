@@ -1,3 +1,4 @@
+import {validRow,cases,type BoxRow} from './box-row'
 import {Vector3} from 'three'
 import type {FloorTask} from './socket-routes'
 import {clamp,widthOf} from './plan'
@@ -10,7 +11,7 @@ import {chiselReach,type CrewPose} from './crew-task'
 
 // Retain the trace in wall space. A strike can remove several painted dots
 // before the web behind them is deep enough to seat a conduit.
-export type Stamp={x:number,y:number,gang:1|2,run:number,id?:number}
+export type Stamp=BoxRow&{run:number,id?:number}
 export type SprayJob={
   id:number,owner:number,wall:number,back:boolean,color:number,points:number[],cursor:number
   over?:boolean,db?:boolean,floor?:FloorTask,circuit?:number,paused?:boolean,stamp?:boolean,ends?:[Stamp|null,Stamp|null],lead?:number[],leadCursor?:number
@@ -29,8 +30,8 @@ export function validSpray(job:SprayJob,work:Work){
   }
   if(work.db?.find(job.id))return false
   if(job.ends&&(!Array.isArray(job.ends)||job.ends.length!==2||job.ends.some(b=>b&&
-    (![1,2].includes(b.gang)||!Number.isSafeInteger(b.run)||!Number.isFinite(b.x)||!Number.isFinite(b.y)||
-     Math.abs(b.x)>wall.spec.width/2||b.y<0||b.y>wall.spec.height))))return false
+    (!validRow(b)||![1,2].includes(b.gang)||!Number.isSafeInteger(b.run)||!Number.isFinite(b.x)||!Number.isFinite(b.y)||
+     cases(b,job.back).some(a=>Math.abs(a.x)>wall.spec.width/2)||b.y<0||b.y>wall.spec.height))))return false
   if(job.stamp&&!job.ends?.[0])return false
   if(job.floor){
     const f=job.floor,port=(s:string)=>/^B-?(14|48)$/.test(s)

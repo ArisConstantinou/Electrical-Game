@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
 import './free-chase-cases'
+import {villaCases} from './villa-cases'
+villaCases()
+import {joinedCases} from './joined-cases'
+joinedCases()
+import {clayCases} from './clay-cases'
+clayCases()
 import {shiftClockCases} from './shift-clock-cases'
 shiftClockCases()
 import {runPlanBuilderCases} from './plan-builder-cases'
@@ -32,10 +38,12 @@ import {armCases} from './arm-cases'
 import {pvcStockCases} from './pvc-stock-cases'
 import {stepClearanceCases} from './step-clearance-cases'
 import {columnPoses} from './column-poses'
+import {daySiteCases} from './day-site-cases'
 import {crewSlideCases} from './crew-slide-cases'
 import {crewFeedCases} from './crew-feed-cases'
 import {crewMotionCases} from './crew-motion-cases'
 import {crewWallCases} from './crew-wall-cases'
+daySiteCases()
 columnPoses()
 stepClearanceCases()
 pvcStockCases()

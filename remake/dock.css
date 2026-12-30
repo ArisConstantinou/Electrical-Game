@@ -10,7 +10,7 @@
 #siteActions #ladderAction.blocked {background:#601f1bf5;border-color:#ff816f;color:#fff4ed}
 #siteActions #ladderAction.blocked kbd {color:#ffd2c9}
 @media(any-pointer:coarse){
-  #siteActions.touchLoad {display:none}
+  #siteActions.touchLoad:not(:has(>#soilHint:not([hidden]))),#siteActions.touchLoad #propAction {display:none}
   #siteActions button {min-height:44px}
   #siteActions kbd {display:none}
 }
@@ -83,7 +83,7 @@
   #touch {display:flex;gap:5px}
   #hud #touch button {background:#243d38;border:1px solid #ffffff38;touch-action:none;min-height:49px}
   #hud #touch #use {background:var(--orange);height:58px;min-width:60px;border-radius:40px;text-transform:uppercase}
-  #hud #touch button.on {background:#527967}
+  #hud #touch button.on,#hud #touch #adjust:active {background:#527967}
   #hud #touch #jump {font-size:21px}
   .onsite.open #walk,.onsite.open #touch {display:none}
   .onsite.open #hud {min-height:50px}
@@ -130,3 +130,61 @@
 @media (max-width:410px) {
   #hud #dispatch button {font-size:11px;padding:4px}
 }
+
+#siteActions #soilHint {
+  align-self:center; padding:7px 12px; max-width:100%;
+  border-radius:6px; border:1px solid #ffdc5490;
+  background:#10231fee; color:#ffe192; text-align:center;
+  font:600 14px/1.26 "Segoe UI",sans-serif; font-variant-numeric:tabular-nums
+}
+#siteActions #soilHint.throw {color:#b4ffdc;border-color:#70eabb99}
+
+#sitePointer {
+  position:fixed;inset:0 auto auto 0;width:22px;height:27px;z-index:2147483646;
+  pointer-events:none;filter:drop-shadow(0 1px 2px #0006);will-change:transform
+}
+#sitePointer.holding {visibility:hidden}
+#siteOptions {
+  z-index:2147483645;position:fixed;box-sizing:border-box;overflow-y:auto;max-height:min(350px,76vh);
+  max-width:calc(100vw - 16px);background:#fff7df;border:1px solid #14262199;
+  padding:4px;border-radius:6px;box-shadow:0 6px 20px #0005
+}
+#siteOptions button {
+  display:block;text-align:left;background:transparent;color:#192f2c;font:600 15px "Segoe UI",sans-serif;
+  min-height:32px;padding:4px 10px;width:100%;border:0;border-radius:4px
+}
+#siteOptions button[aria-selected=true] {background:#ffe5a1}
+#siteOptions button[data-pointed] {background:#204440;color:#fff9de}
+#siteOptions button:disabled {opacity:.5}
+#hud button[data-pointed] {background:#37524d}
+#siteClock {
+  display:inline-flex;align-items:center;gap:7px;white-space:nowrap;pointer-events:none;
+  color:#efd285;border-left:1px solid #fff3;margin-left:6px;padding:0 0 0 14px;
+  font:600 14px/1.2 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums
+}
+#siteClock::before {content:"";height:9px;width:9px;border-radius:50%;background:currentColor}
+#siteClock.night {color:#b6dafe}
+#siteClock.night::before {background:transparent;height:12px;width:12px;box-shadow:inset 4px -2px 0 currentColor}
+@media (max-width:970px),(any-pointer:coarse){#siteClock {display:none}}
+
+/* In play, keep a single image per target, with names supplied to assistive technology. */
+#app #hud #dock button span,#app #hud kbd {display:none}
+#app #hud #dock button,#app #hud #dispatch button,#siteActions button,#siteActions #soilHint {
+  display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
+  width:46px;height:46px;padding:0;gap:0;border-radius:11px;touch-action:none;
+  background:linear-gradient(#2b443f,#172c28);border:1px solid #aac9b638;box-shadow:inset 0 1px #ffffff10,0 2px 6px #0003
+}
+#app #hud #dock button svg,#app #hud #dispatch svg,#app #touch button svg,#siteActions svg {
+  display:block;width:25px;height:25px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;
+  stroke-width:1.75;fill:none;pointer-events:none
+}
+#siteActions button {width:54px;height:54px;color:#ffdf72;border-color:#ffe8a685}
+#siteActions button svg {width:32px;height:32px}
+#app #hud [data-icon=start],#siteActions [data-icon=start],#siteActions #climbAction {color:#91ffbf;border-color:#79ebad}
+#app #hud [data-icon=stop],#app [data-icon=blocked],#siteActions [data-icon=stop] {color:#ff9482;border-color:#ff9482}
+#app #hud #dock button:is(:hover,[aria-expanded=true],[data-pointed]),#app #hud #dispatch button[aria-pressed=true],
+#siteActions button:is(:hover,:active,:focus-visible) {background:#ffdb58;color:#172a27;border-color:#fff1b7}
+#app #hud #message {flex:0 0 auto;padding:0 4px;color:#ffdf72}
+#siteActions #soilHint[data-icon=done],#siteActions #propAction.aligned {color:#b0ffca;background:#144738;border-color:#79ebad}
+#siteActions #tipAction.lifting {background:#ffdb58;color:#172a27}
+@media(max-width:540px){#app #hud #dock button {width:42px;height:44px}}

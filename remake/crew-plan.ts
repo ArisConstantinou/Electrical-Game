@@ -1,3 +1,4 @@
+import {cases,rowName} from './box-row'
 import {validSpray,type SprayJob,type Stamp} from './spray-orders'
 import type {Work} from './work'
 
@@ -29,8 +30,8 @@ export function preparePlan(work:Work,jobs:readonly SprayJob[],existing:SprayJob
         return 'Check the box at the end of the circuit'
       const prev=boxes.get(b.run)
       if(prev&&(prev.job===job||prev.job.circuit!==j.circuit||prev.job.wall!==j.wall||prev.job.back!==j.back||
-        prev.box.x!==b.x||prev.box.y!==b.y||prev.box.gang!==b.gang))return 'Check the shared box'
-      const box={run:b.run,x:b.x,y:b.y,gang:b.gang}
+        prev.box.x!==b.x||prev.box.y!==b.y||rowName(prev.box)!==rowName(b)))return 'Check the shared box'
+      const box={run:b.run,x:b.x,y:b.y,gang:b.gang,...(b.attached?.length?{attached:b.attached.slice()}:{})}
       ends[side]=box
       boxes.set(b.run,{box,job})
     }
@@ -79,6 +80,15 @@ export function resolvePlanBoxes(job:SprayJob,work:Work){
 // IDs alone are insufficient because a later shift can reuse a removed ID.
 export function installedSegment(job:SprayJob,work:Work){
   if(job.circuit===undefined||!job.ends?.some(Boolean))return false
+  for(const first of job.ends)if(first?.attached?.length){
+    const row=cases(first,job.back)
+    for(const [i,a] of row.entries()){
+      const sides=(i?1:0)|(i<row.length-1?2:0)
+      if(!work.boxes.items.some(b=>b.wall.spec.id===job.wall&&b.back===job.back&&
+        b.gang===a.gang&&b.levelled!==false&&Math.abs(b.x-a.x)<.0001&&Math.abs(b.y-a.y)<.0001&&
+        ((b.coupled??0)&sides)===sides))return false
+    }
+  }
   if(job.floor?.kind==='drops'){
     const a=job.ends[0]!
     return work.boxes.items.some(b=>b.id===a.id&&b.wall.spec.id===job.wall&&b.back===job.back&&

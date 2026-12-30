@@ -1,3 +1,4 @@
+import {cases} from './box-row'
 import type {CrewOrders} from './crew-orders'
 import {floorRoute,floorTail} from './floor-route'
 import type {Box} from './ports'
@@ -17,7 +18,7 @@ function reservations(orders:CrewOrders){
   for(const p of orders.work.paint)points.push({wall:p.id,back:!!p.back,x:p.x,y:p.y,gang:p.gang})
   for(const {wall,back,points:trace,ends} of orders.sprayJobs){
     for(let i=0;i<trace.length;i+=2)points.push({wall,back,x:trace[i],y:trace[i+1]})
-    for(const box of ends??[])if(box)points.push({wall,back,x:box.x,y:box.y,gang:box.gang})
+    for(const box of ends??[])if(box)for(const part of cases(box,back))points.push({wall,back,x:part.x,y:part.y,gang:part.gang})
   }
   return (wall:number,back:boolean,x:number,y:number,gang?:1|2)=>points.some(p=>{
     if(p.wall!==wall||p.back!==back)return false
@@ -46,16 +47,17 @@ export function transferPlan(orders:CrewOrders,points:PlanFixing[]):{error:strin
   for(const p of points){
     const wall=walls.find(wall=>wall.spec.id===p.wall)
     if(!wall)return fail('Select a wall in this room.')
-    const back=!!p.back,{x,y,gang}=p
-    if(occupied(p.wall,back,x,y,gang))return conflicts(p.wall)
-    const fit=w.boxes.inspectCrew(sampleHit(wall,back,x,y),gang)
-    // A removable high spot is a future hammer target, not a clash.
-    if(fit.error&&!fit.problem)return fail('Wall '+p.wall+' · '+fit.error)
-    const run=w.allocateSprayRun()
-    const dabs=boxStencil(wall,back,x,y,gang,circuitColor(p.circuit),run)
-    if(!dabs.length)return fail('Wall '+p.wall+' · Choose solid brick for the box.')
-    stamps.set(p.id,{x,y,gang,run})
-    marks.push(...dabs)
+    const back=!!p.back,run=w.allocateSprayRun()
+    stamps.set(p.id,{x:p.x,y:p.y,gang:p.gang,run,...(p.attached?.length?{attached:p.attached}:{})})
+    for(const {x,y,gang} of cases(p,back)){
+      if(occupied(p.wall,back,x,y,gang))return conflicts(p.wall)
+      const fit=w.boxes.inspectCrew(sampleHit(wall,back,x,y),gang)
+      // A removable high spot is a future hammer target, not a clash.
+      if(fit.error&&!fit.problem)return fail('Wall '+p.wall+' · '+fit.error)
+      const dabs=boxStencil(wall,back,x,y,gang,circuitColor(p.circuit),run)
+      if(!dabs.length)return fail('Wall '+p.wall+' · Choose solid brick for the box.')
+      marks.push(...dabs)
+    }
     if(w.paint.length+marks.length>sprayCapacity)return fail(full)
   }
   for(const route of planRoutes(plan,points)){

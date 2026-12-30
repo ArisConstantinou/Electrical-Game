@@ -1,5 +1,4 @@
 import * as T from 'three'
-import {finishes} from './surface'
 import type {World} from './world'
 
 // r185 includes the render context ID in each generated shader key. Reuse
@@ -57,7 +56,7 @@ export function pairedViews(world:World,draw:()=>void){
     const {object,material:m,camera,context}=o
     if(async||o.scene!==world.scene||camera!==main&&camera!==mirror||!object.isMesh||
        !(m instanceof T.MeshStandardMaterial)||m instanceof T.MeshPhysicalMaterial||
-       finishes.get(m)?.kind==='clay'||m.alphaToCoverage||m.transparent||context.mrt||context.textures?.length!==1||
+       m.alphaToCoverage||m.transparent||context.mrt||context.textures?.length!==1||
        o.clippingContextCacheKey)return get.call(this,o,async)
     if(camera===main){
       const program=get.call(this,o)

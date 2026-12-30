@@ -1,3 +1,4 @@
+import {cases} from './box-row'
 import {Vector3} from 'three'
 import {clamp} from './plan'
 import {crewLead} from './crew-pipe'
@@ -9,7 +10,7 @@ import type {CrewPose} from './crew-task'
 import {dbBottom,dbPipe,dbPorts} from './db-spec'
 import type {Cabinet} from './distribution'
 
-export type Action={stage:number,hit:Aim,box?:Stamp,db?:Cabinet,required?:number,label?:string}
+export type Action={joined?:boolean,stage:number,hit:Aim,box?:Stamp,db?:Cabinet,required?:number,label?:string}
 type Step=Action|{wait:string}|{blocked:string}|{done:true}
 
 export function sampleHit(wall:Wall,back:boolean,x:number,y:number):Aim{
@@ -64,7 +65,9 @@ export function nextInstallation(w:Work,wall:Wall,j:SprayJob,queue:readonly Spra
         const end=next.ends![1]?.run===box.run,line=next.points
         for(let i=end?line.length-2:0;i>=0&&i<line.length;i+=end?-2:2){
           const x=line[i],y=line[i+1]
-          if(Math.hypot(x-box.x,y-box.y)>.16)break
+          // A single case has parallel entries only 28 mm apart. Cut the
+          // neighbouring approach before the first leg protects its PVC.
+          if(j.over&&box.gang===1?Math.abs(x-box.x)>.09:Math.hypot(x-box.x,y-box.y)>.16)break
           j.lead.push(x,y)
         }
         j.lead.push(...crewLead(wall,back,line,box,end))
@@ -80,26 +83,54 @@ export function nextInstallation(w:Work,wall:Wall,j:SprayJob,queue:readonly Spra
       if(scan.cursor*2<scan.points.length)return {wait:'Checking conduit entry'}
     }
   }
-  for(const box of ends){
-    if(!box)continue
-    const {x,y,gang}=box
-    const hit=toolHit(wall,back,x,y)
-    const b=w.boxes.items.find(a=>a.id===box.id&&a.wall===wall&&a.back===back)
-    if(!b){
-      box.id=undefined
-      const fit=w.boxes.inspectCrew(hit,gang)
-      if(fit.problem)return {stage:0,hit:sampleHit(wall,back,fit.problem.x,fit.problem.y),box}
-      if(fit.error)return {blocked:fit.error}
-      return {stage:2,hit,box}
+  for(const first of ends){
+    if(!first)continue
+    const row=cases(first,back),joined=row.length>1
+    // Open the entire bed before placing plastic in the hammer's path.
+    // Secondary cases share the root's spray run, never its physical ID.
+    if(joined){
+      for(const [i,box] of row.entries()){
+        const {x,y,gang}=box
+        if(i)box.id=w.boxes.items.find(b=>b.wall===wall&&b.back===back&&b.gang===gang&&
+          Math.abs(b.x-x)<.0001&&Math.abs(b.y-y)<.0001)?.id
+        if(box.id)continue
+        const fit=w.boxes.inspectCrew(toolHit(wall,back,x,y),gang)
+        if(fit.problem)return {stage:0,hit:sampleHit(wall,back,fit.problem.x,fit.problem.y),box}
+        if(fit.error)return {blocked:fit.error}
+        if(i&&!row[i-1].id){
+          const edge=x-(back?-1:1)*(gang===1?.037:.072)
+          for(let k=1;k<8;k++)for(const dy of [-.025,-.017,-.009,.009,.017,.025]){
+            const u=edge-(back?-1:1)*k*.002,v=y+dy
+            if(depth(wall,u,v,back)<.030)
+              return {stage:0,hit:sampleHit(wall,back,u,v),box,required:.030,label:'Clear side connectors'}
+          }
+        }
+      }
+      // Engage both collars before bedding any member. Otherwise the first
+      // trowel throw fills the next empty socket.
+      const loose=row.find(b=>!b.id)
+      if(loose)return {stage:2,hit:toolHit(wall,back,loose.x,loose.y),box:loose,joined}
     }
-    // Existing player-fitted boxes are already seated and accept a lead.
-    if(b.levelled===undefined||b.levelled)continue
-    if(w.boxes.crewApplying(b.id))return {wait:'Mortar settling'}
-    if(b.mortar!==1){
-      const side=((b.mortar??0)<.5?-1:1)*(back?-1:1)
-      return {stage:3,hit:toolHit(wall,back,x+side*(gang===1?.037:.072),y),box}
+    for(const box of row){
+      const {x,y,gang}=box
+      const hit=toolHit(wall,back,x,y)
+      const b=w.boxes.items.find(a=>a.id===box.id&&a.wall===wall&&a.back===back)
+      if(!b){
+        box.id=undefined
+        const fit=w.boxes.inspectCrew(hit,gang)
+        if(fit.problem)return {stage:0,hit:sampleHit(wall,back,fit.problem.x,fit.problem.y),box}
+        if(fit.error)return {blocked:fit.error}
+        return {stage:2,hit,box,joined}
+      }
+      // Existing player-fitted boxes are already seated and accept a lead.
+      if(b.levelled===undefined||b.levelled)continue
+      if(w.boxes.crewApplying(b.id))return {wait:'Mortar settling'}
+      if(b.mortar!==1){
+        const side=((b.mortar??0)<.5?-1:1)*(back?-1:1)
+        return {stage:3,hit:toolHit(wall,back,x+side*(gang===1?.037:.072),y),box}
+      }
+      return {stage:4,hit,box}
     }
-    return {stage:4,hit,box}
   }
   if(j.stamp||j.floor?.kind==='drops')return {done:true}
   if(j.repair){
@@ -140,7 +171,7 @@ export function applyInstallation(w:Work,j:SprayJob,a:Action,tip:()=>Vector3){
   const {hit,box,stage}=a
   if(a.db)return w.db.apply(a.db,stage,tip)
   if(stage===2&&box){
-    const result=w.boxes.seatCrew(hit,box.gang)
+    const result=w.boxes.seatCrew(hit,box.gang,a.joined)
     if(result.box){box.id=result.box.id;w.fx('box')}
     return result.error
   }

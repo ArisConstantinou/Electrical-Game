@@ -122,7 +122,8 @@ function checkInput(){
   assert(!input.locked&&!playing&&!input.held&&settingsOpens===1,'locked Escape must open settings once')
   release('Escape');playing=true
   key('KeyM');mouse();key('AltLeft',{altKey:true})
-  assert(!input.locked&&!input.held&&!input.released&&playing)
+  assert(input.locked&&!input.held&&!input.released&&playing,'a modifier alone must not release the cursor')
+  release('AltLeft');key('KeyM')
   key('KeyM');key('KeyE');document.exitPointerLock()
   assert(!input.locked&&!input.held&&!input.released&&!playing&&settingsOpens===2,'browser consumed Escape')
   assert(key('Escape',{timeStamp:6005}).defaultPrevented,'late Escape closed the new menu')
@@ -151,9 +152,10 @@ function checkInput(){
   input.enterPlay({type:'keydown',code:'KeyP',isTrusted:true})
   assert(input.locked&&requests===6)
   key('AltLeft',{altKey:true});release('AltLeft');move()
-  assert(!input.locked&&requests===6,'automatic capture after Alt')
+  assert(input.locked&&requests===6,'Alt released or recaptured the mouse')
+  key('KeyM')
   input.enterPlay({type:'keydown',code:'Escape',isTrusted:true})
-  assert(!input.locked)
+  assert(!input.locked&&input.needsClick)
   key('Escape');assert(!playing&&settingsOpens===5,'free mouse Escape must open settings')
   release('Escape');playing=true
   canvas.requestPointerLock=()=>{}
@@ -168,7 +170,11 @@ function checkInput(){
   assert(!input.locked,'late lock after opening settings')
   playing=true;canvas.requestPointerLock=()=>{requests++;throw Error('denied')}
   input.enterPlay(start);assert(!input.locked&&reports.at(-1).includes('unavailable'))
-  move();mouse();assert(input.held&&requests===7,'denial should leave normal controls available')
+  assert(input.needsClick)
+  move();canvas.emit('pointerdown',{buttons:1,isTrusted:true})
+  assert(!input.held&&!input.pressed&&requests===8,'the retry click fired the tool')
+  window.emit('pointerup');key('KeyM')
+  mouse();assert(input.held&&!input.needsClick,'M must allow deliberate free controls')
   window.emit('pointerup');input.consume()
   canvas.requestPointerLock=undefined
   input.enterPlay(start);assert(!input.locked&&!input.desktopMouse)
@@ -188,13 +194,13 @@ function checkInput(){
   canvas.requestPointerLock=()=>{requests++;grant()}
   const inspection=createInput(false)
   inspection.enterPlay(start);key('KeyM')
-  assert.equal(requests,7,'manual inspection must never grab the pointer')
+  assert.equal(requests,8,'manual inspection must never grab the pointer')
   key('KeyP');release('KeyP')
   assert.equal(commands.at(-1),'KeyP','P must reach the pause command')
   document.getElementById('openSettings').emit('click')
   assert.equal(settingsOpens,7,'The dock must open the settings sheet once')
   assert(!playing&&!inspection.held,'The site menu must stop player tool input')
-  console.log('Desktop capture on play, opt-out, free menus, blocked and delayed lock, touch, Escape, Alt, focus loss, tool swap and simultaneous inputs passed.')
+  console.log('Desktop capture on play, opt-out, safe retry, blocked and delayed lock, touch, Escape, Alt, focus loss, tool swap and simultaneous inputs passed.')
 }
 checkInput()
 // Render the same sheet used in play. Main-menu settings have no shift to pause.

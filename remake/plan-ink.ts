@@ -1,3 +1,5 @@
+import {cases,type BoxRow} from './box-row'
+import {rooms,villaLayout} from './villa'
 import type {Plan,WallPlan} from './plan'
 import type {Cabinet} from './distribution'
 import {dbHalf,dbBottom,dbPorts} from './db-spec'
@@ -57,27 +59,32 @@ export function roomLayout(plan:Plan,w:number,h:number){
   })
   const xs=segments.flatMap(s=>[s.a,s.c]),zs=segments.flatMap(s=>[s.b,s.d])
   const left=Math.min(...xs),top=Math.min(...zs),right=Math.max(...xs),bottom=Math.max(...zs)
-  const radius=h<195||w<235?11:13,step=radius+10
+  const villa=villaLayout(plan)
+  const radius=villa?11:h<195||w<235?11:13,step=radius+10
   const pad=2*(step+radius+3)
   const k=Math.max(1,Math.min((w-pad)/Math.max(.5,right-left),(h-pad)/Math.max(.5,bottom-top)))
   const x=(a:number)=>w/2+k*(a-(left+right)/2),z=(a:number)=>h/2+k*(a-(top+bottom)/2)
   const lines=segments.map(s=>({wall:s.wall,x:x(s.a),y:z(s.b),u:x(s.c),v:z(s.d)}))
+  const names=villa?rooms.map(([name,u,v])=>({name,x:x(u),y:z(v),half:Math.min(name.length*3.65,k*(name.startsWith('Bed')?1.19:.90))})):[]
   const badges:(XY&{id:number,mx:number,my:number})[]=[]
   for(const s of lines){
     const mx=(s.x+s.u)/2,my=(s.y+s.v)/2
     const a=Math.sin(s.wall.yaw),b=Math.cos(s.wall.yaw)
-    search:for(const d of [step,-step,step+17,-step-17,step+34,-step-34,step+51,-step-51]){
+    const offsets=[step,-step,step+17,-step-17,step+34,-step-34,step+51,-step-51]
+    if(villa&&s.wall.depth<.2)offsets.reverse().sort((a,b)=>Math.abs(a)-Math.abs(b))
+    search:for(const d of offsets){
       for(const slide of [0,12,-12,24,-24,36,-36,48,-48]){
         const x=mx-a*d+b*slide,y=my-b*d-a*slide
         const margin=radius+2
         if(x<margin||x>w-margin||y<margin||y>h-margin||badges.some(q=>Math.hypot(x-q.x,y-q.y)<radius*2+4))continue
         if(lines.some(l=>gap(l,x,y)<radius+4))continue
+        if(names.some(q=>Math.abs(x-q.x)<q.half+radius+2&&Math.abs(y-q.y)<radius+8))continue
         badges.push({x,y,id:s.wall.id,mx,my})
         break search
       }
     }
   }
-  return {lines,badges,x,z,radius,width:w,height:h}
+  return {lines,badges,x,z,radius,width:w,height:h,names}
 }
 export type RoomLayout=ReturnType<typeof roomLayout>
 export function pickWall(layout:RoomLayout,x:number,y:number,touch=false){
@@ -105,7 +112,7 @@ export function roomInk(canvas:HTMLCanvasElement,layout:RoomLayout,current:numbe
     const ink=color(wall.id)
     if(active||hot)line(p,x,y,u,v,ink+'42',16)
     line(p,x,y,u,v,paper,10)
-    line(p,x,y,u,v,!hot&&!active&&wall.height<1?'#96b8c2':ink,active||hot?7:4)
+    line(p,x,y,u,v,!hot&&!active&&wall.height<1?'#96b8c2':ink,active||hot?7:wall.depth>=.399?6:wall.depth<=.101?2.5:4)
     if(active){
       // A tick on the selected face flips with the front/rear button.
       const d=back?-10:10
@@ -124,9 +131,18 @@ export function roomInk(canvas:HTMLCanvasElement,layout:RoomLayout,current:numbe
   p.save();p.translate(ax,ay);p.rotate(-player.yaw)
   p.beginPath();p.moveTo(0,-12);p.lineTo(8,8);p.lineTo(0,5);p.lineTo(-8,8);p.closePath()
   p.fillStyle='#56bdff';p.fill();p.strokeStyle=light;p.lineWidth=1.5;p.stroke();p.restore()
-  if(ax===px&&ay===py&&!badges.some(q=>Math.hypot(q.x-px,q.y-py-20)<27)&&!lines.some(l=>gap(l,px,py+20)<14))
+  if(!layout.names.length&&ax===px&&ay===py&&!badges.some(q=>Math.hypot(q.x-px,q.y-py-20)<27)&&!lines.some(l=>gap(l,px,py+20)<14))
     label(p,px,py+20,'YOU','#a5dfff')
   for(const q of badges)line(p,q.mx,q.my,q.x,q.y,color(q.id),1.2)
+  for(const q of layout.names){
+    const name=q.half<22&&q.name.startsWith('Bed')?q.name.replace('Bedroom','Bed'):q.name
+    const overlap=Math.abs(q.x-ax)<q.half+9&&Math.abs(q.y-ay)<14
+    const y=overlap?q.y+(ay>=q.y?-15:15):q.y
+    if(badges.some(b=>Math.abs(b.x-q.x)<q.half+layout.radius&&Math.abs(b.y-y)<layout.radius+6))continue
+    p.fillStyle=paper;p.fillRect(q.x-q.half,y-7,2*q.half,14)
+    p.fillStyle=light;p.textAlign='center';p.textBaseline='middle'
+    p.fillText(name,q.x,y,2*q.half)
+  }
   p.font='bold '+(layout.radius+1)+'px "Segoe UI",sans-serif'
   for(const {x,y,id} of badges){
     const ink=id===current?'#ffcd58':color(id),active=id===current||id===hover
@@ -141,7 +157,7 @@ export function faceFrame(wall:WallPlan,back:boolean,w:number,h:number){
   const k=Math.min((w-54)/wall.width,(h-40)/wall.height)
   const cx=w/2+6,floor=(h+k*wall.height)/2-2,dir=back?-1:1
   const x=(a:number)=>cx+k*dir*a,y=(a:number)=>floor-k*a
-  return {k,x,y,left:cx-wall.width*k/2,right:cx+wall.width*k/2,floor,top:y(wall.height),
+  return {k,x,y,back,left:cx-wall.width*k/2,right:cx+wall.width*k/2,floor,top:y(wall.height),
     local:(u:number,v:number)=>({x:dir*(u-cx)/k,y:(floor-v)/k})}
 }
 // Two connected pipes share one stamp. Use the same key for the drawing,
@@ -162,7 +178,7 @@ export function pickFixing(frame:ReturnType<typeof faceFrame>,u:number,v:number,
   let gap=touch?21:16
   let hit:PlanFixing|ReturnType<typeof sentBoxes>[number]|undefined
   for(const box of [...sent,...draft]){
-    const d=distance(box)
+    const d=Math.min(...cases(box,frame.back).map(distance))
     if(d<=gap){gap=d;hit=box}
   }
   return hit
@@ -282,8 +298,8 @@ export function wallInk(canvas:HTMLCanvasElement,plan:Plan,wall:WallPlan,back:bo
   const onWall=draft.filter(face),selected=onWall.find(f=>f.id===selection)
   // Wide walls compress a column on narrow displays. Shrink the glyphs
   // around their centres without changing the editable positions or hit area.
-  const all:XY[]=[...onWall]
-  for(const job of orders)if(face(job))for(const b of job.ends??[])if(b)all.push(b)
+  const all:XY[]=onWall.flatMap(a=>cases(a,back))
+  for(const job of orders)if(face(job))for(const b of job.ends??[])if(b)all.push(...cases(b,back))
   const size=(f:XY)=>{
     let scale=1
     for(const a of all){
@@ -291,6 +307,45 @@ export function wallInk(canvas:HTMLCanvasElement,plan:Plan,wall:WallPlan,back:bo
       if(dx+dy>.01)scale=Math.min(scale,Math.max(dx/34,dy/23))
     }
     return Math.max(.34,scale)
+  }
+  const rowSymbol=(b:BoxRow,ink:string,active:boolean,built=false)=>{
+    if(!b.attached?.length){symbol(p,x(b.x),y(b.y),b.gang,ink,active,built,size(b));return}
+    const row=cases(b,back),v=y(b.y),last=row.at(-1)!
+    line(p,x(b.x),v,x(last.x),v,ink)
+    for(const a of row){
+      const half=(a.gang===1?.037:.072)*k
+      const scale=Math.min(1,half/(a.gang===1?8:13))
+      symbol(p,x(a.x),v,a.gang,ink,active,built&&a===last,scale)
+    }
+    if(active){
+      p.strokeStyle=light;p.lineWidth=1
+      const start=x(b.x)-(b.gang===1?.037:.072)*k-4
+      p.strokeRect(start,v-11,x(last.x)+(last.gang===1?.037:.072)*k+4-start,22)
+    }
+  }
+  // The actual centres may be only four screen pixels apart. Draw a
+  // separate enlarged detail when the paper has an unused side margin.
+  function detail(b:BoxRow,ink:string){
+    const space=w-right-16
+    if(space<76||!b.attached?.length)return
+    const row=cases(b,back),widths=row.map(a=>a.gang===1?18:30)
+    const total=widths.reduce((sum,n)=>sum+n,0)+5*(row.length-1)
+    const scale=Math.min(1.35,(space-4)/total)
+    if(scale<.48)return
+    const mid=right+8+space/2
+    p.save()
+    p.font='bold 11px Consolas, monospace'
+    label(p,mid,h/2-24,'JOINED',ink)
+    const width=Math.abs(row.at(-1)!.x-b.x)+(b.gang===1?.037:.072)+(row.at(-1)!.gang===1?.037:.072)
+    label(p,mid,h/2+24,Math.round(width*1000)+' mm',pale)
+    p.translate(mid,h/2);p.scale(scale,scale)
+    let u=-total/2
+    for(const [i,a] of row.entries()){
+      if(i)for(const y of [-3,3])line(p,u-6,y,u+1,y,ink,2)
+      symbol(p,u+widths[i]/2,0,a.gang,ink,false)
+      u+=widths[i]+5
+    }
+    p.restore()
   }
   // Sent boxes can be inspected without moving their physical installation.
   const drawn=new Set<number>()
@@ -314,7 +369,8 @@ export function wallInk(canvas:HTMLCanvasElement,plan:Plan,wall:WallPlan,back:bo
     const ink=done?'#a1f2c2':'#9db8c6'
     for(const b of job.ends??[])if(b&&!drawn.has(b.run)){
       const inspecting=b.run===inspectRun
-      symbol(p,x(b.x),y(b.y),b.gang,inspecting?light:ink,inspecting,done,size(b))
+      rowSymbol(b,inspecting?light:ink,inspecting,done)
+      if(inspecting)detail(b,light)
       drawn.add(b.run)
     }
   }
@@ -356,7 +412,8 @@ export function wallInk(canvas:HTMLCanvasElement,plan:Plan,wall:WallPlan,back:bo
   }))
   for(const f of onWall.sort((a,b)=>Number(a===selected)-Number(b===selected))){
     const ink=paint(f.circuit)
-    symbol(p,x(f.x),y(f.y),f.gang,ink,f===selected,false,size(f))
+    rowSymbol(f,ink,f===selected)
+    if(f===selected)detail(f,ink)
   }
   for(const f of onWall.reverse()){
     if(circuits.has(f.circuit))continue
@@ -364,7 +421,7 @@ export function wallInk(canvas:HTMLCanvasElement,plan:Plan,wall:WallPlan,back:bo
       const u=x(f.x)+dx,v=y(f.y)+dy
       if(u<13||u>w-13||v<top+8||v>floor-8||crossesLine(u,v)||
         labels.some(b=>Math.abs(b.x-u)<24&&Math.abs(b.y-v)<16)||
-        onWall.some(b=>Math.abs(x(b.x)-u)<27&&Math.abs(y(b.y)-v)<18))continue
+        all.some(b=>Math.abs(x(b.x)-u)<27&&Math.abs(y(b.y)-v)<18))continue
       p.fillStyle=paper
       p.fillRect(u-10,v-7,20,14)
       label(p,u,v,'C'+f.circuit,light)

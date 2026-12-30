@@ -6,6 +6,24 @@ const smooth=T.MathUtils.smoothstep
 const gauss=(x:number)=>Math.exp(-x*x)
 const rake=.35,axis=-.045,bar=1.031
 
+// One solution for the release preview and the actual two-handed swing.
+// Rotate the shaft about the D grip to clear a rising pile. Looking
+// straight down keeps the lip over the feet in a narrow hole.
+export type ShovelCast={carry:number,loft:number,narrow:number}
+export const releaseAt=.345,throwTime=.82
+const turn=new T.Euler()
+export function castShovel(t:number,cast:ShovelCast,tip:T.Vector3,rotation:T.Quaternion){
+  const wind=smooth(t,0,.22)-smooth(t,.22,.46)
+  const sling=smooth(t,.19,.44)-smooth(t,.55,.98)
+  const pitch=-.21-.12*wind+(.14+cast.loft)*sling
+  const yaw=.64+.16*wind-(.25+.245*cast.narrow)*sling
+  rotation.setFromEuler(turn.set(pitch,yaw,.14+.72*sling,'YXZ'))
+  tip.set(0,axis,bar).applyQuaternion(rotation).negate()
+  tip.x+=.16+.064*wind
+  tip.y+=-.165-.062*wind+.055*sling
+  tip.z+=-cast.carry+.06*wind-.093*sling
+}
+
 // A pressed shovel is cranked at the socket. Keep the working edge at the
 // tool origin and the sand in the same raked coordinate frame as the pan.
 function pan(){
@@ -146,8 +164,11 @@ export function siteShovel(k:PowerKit){
   tool.right=grip([0,axis,bar],0,0,half,.019)
   tool.left=grip([0,axis,.602],-half,0,0,.018)
   const sand=shovelLoad()
+  const grains=(sand.children[0] as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>).material
   head.add(sand)
   tool.action=s=>{
+    grains.color.setHex(s.grain==='mortar'?0xa9a59c:s.grain==='cement'?0xbebdb8:s.grain==='soil'?0x9d613e:0xffddaa)
+    grains.roughness=s.grain==='mortar'?.56:.96
     const load=s.dig??0,tip=s.tipOut??0
     const amount=tip>0?1-smooth(tip,.31,.60):load>0?smooth(load,.28,.54):s.sand?1:0
     sand.visible=amount>.01

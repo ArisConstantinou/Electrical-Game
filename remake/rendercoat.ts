@@ -1,3 +1,4 @@
+import type {Bond} from './fracture'
 import * as T from 'three'
 import {SiteKit,sequence} from './site-kit'
 import {Plan,WallPlan} from './plan'
@@ -145,6 +146,18 @@ class Skin{
     }
   }
 
+  strip(b:Bond){
+    let changed=false
+    for(let j=1;j<this.ny;j++)for(let i=1;i<this.nx;i++){
+      const k=j*(this.nx+1)+i
+      if(this.field[k]<=0||b.solid(Math.floor(i*b.nx/this.nx),Math.floor(j*b.ny/this.ny)))continue
+      this.field[k]=-.01
+      this.dirty(j)
+      changed=true
+    }
+    return changed
+  }
+
   chip(x:number,y:number,r:number){
     const {dx,dy,nx,ny,field}=this
     const u=x+this.wall.width/2,R=r+(this.finish?(this.painted?.031:.036):.024)
@@ -167,6 +180,33 @@ class Skin{
     return true
   }
 
+  // A replay works against the same surface the player sees. Retain the
+  // original field and its depth strips so a seek can put all the plaster
+  // back without creating impact records in the player's save.
+  timedChase(beats:readonly CoatBeat[]){
+    const original=this.field.slice(),bands=new Map(this.bands),cut=new Set<number>()
+    let cursor=0
+    return (time:number)=>{
+      let end=cursor
+      while(end>0&&beats[end-1].at>time)end--
+      while(end<beats.length&&beats[end].at<=time)end++
+      if(cursor===end)return false
+      let changed=false
+      if(end<cursor){
+        if(!Array.from(cut).some(i=>i>=end&&i<cursor)){cursor=end;return false}
+        this.field.set(original)
+        this.bands.clear()
+        for(const [id,band] of bands)this.bands.set(id,band)
+        cursor=0
+        changed=true
+      }
+      while(cursor<end){
+        const {x,y,r}=beats[cursor++]
+        if(this.chip(x,y,r)){cut.add(cursor-1);changed=true}
+      }
+      return changed
+    }
+  }
   frontAt(x:number,y:number){
     if(Math.abs(x)>this.wall.width/2+.002||y<-.002||y>this.wall.height+.002)return 0
     // A lip can overhang the seam between two strips by up to 1.6 mm.
@@ -377,6 +417,7 @@ class Skin{
 
 // Two broken layers of hand-applied render. The open band between the two
 // fronts is the rough scratch coat, with the original clay visible behind.
+type CoatBeat={x:number,y:number,r:number,at:number}
 export class RenderCoat{
   kit=new SiteKit()
   readonly chips:[number,number,number,number][]=[]
@@ -438,6 +479,38 @@ export class RenderCoat{
   frontAt(id:number,x:number,y:number):number{
     const layers=this.layers.get(id)
     return layers?Math.max(layers[0].frontAt(x,y),layers[1].frontAt(x,y)):0
+  }
+  timedChase(id:number,beats:readonly CoatBeat[]){
+    const tools=Array.from(this.skins).filter(([part])=>part.wall.id===id).map(([part,skin])=>{
+      const original=part.mesh.geometry,data=part.indices
+      const seek=skin.timedChase(beats)
+      return (time:number)=>{
+        if(!seek(time))return
+        if(part.mesh.geometry!==original)part.mesh.geometry.dispose()
+        if(!beats.length||time<beats[0].at){
+          part.indices=data
+          part.mesh.geometry=original
+          // The original buffers survive a rewind. In Three r185 the same
+          // geometry ID can still be cached for a recently culled layer.
+          // Invalidate its attribute binding before drawing it again.
+          original.attributes.position.needsUpdate=true
+        }else{
+          const next=skin.geometry()
+          part.indices=next.data
+          part.mesh.geometry=next.geo
+        }
+      }
+    })
+    return (time:number)=>{for(const seek of tools)seek(time)}
+  }
+  unsupported(id:number,b:Bond){
+    for(const [part,skin] of this.skins){
+      if(part.wall.id!==id||!skin.strip(b))continue
+      const {geo,data}=skin.geometry()
+      part.mesh.geometry.dispose()
+      part.mesh.geometry=geo
+      part.indices=data
+    }
   }
   chip(id:number,x:number,y:number,r:number){
     let changed=false

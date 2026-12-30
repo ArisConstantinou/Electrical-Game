@@ -1,3 +1,5 @@
+import type {Grip} from './tools'
+import type {Frame as WatchFrame} from './watch/sequence'
 import type {GameRenderer} from './graphics'
 import * as T from 'three'
 import {workerModel} from './worker-model'
@@ -124,13 +126,13 @@ class Side {
   }
   // Keep the planted ankle fixed in world coordinates during both travel and
   // turns. The pelvis can descend to absorb a long stride, never stretch a leg.
-  reach(pelvis:T.Object3D,body:Step,sway:number,heel:number) {
+  reach(pelvis:T.Object3D,body:Step,sway:number,heel:number,grade=0) {
     const angle=this.stride.yaw-body.yaw, dx=this.stride.x-body.x, dz=this.stride.z-body.z
     const lateral=this.sign*.117
     this.heel=heel
-    this.foot.set(lateral*cos(angle)+dx*cos(body.yaw)-dz*sin(body.yaw)-sway,ankle+this.lift+heel,
+    this.foot.set(lateral*cos(angle)+dx*cos(body.yaw)-dz*sin(body.yaw)-sway,ankle+this.lift+heel+grade,
       -lateral*sin(angle)+dx*sin(body.yaw)+dz*cos(body.yaw))
-    this.contact.position.set(this.foot.x,.0015,this.foot.z)
+    this.contact.position.set(this.foot.x,.0015+grade,this.foot.z)
     this.contact.rotation.y=angle-this.sign*.08
     this.contact.scale.setScalar(1-.8*smoothstep(this.lift,0,.09))
     this.hip.copy(this.thigh.bone.position).applyQuaternion(pelvis.quaternion).add(pelvis.position)
@@ -139,13 +141,13 @@ class Side {
     const span=this.shin.bone.position.y+this.boot.bone.position.y-.005
     return this.foot.y+sqrt(Math.max(0,span*span-lateralReach*lateralReach-d*d))-this.hip.y
   }
-  pose(height:number,pelvisQ:T.Quaternion,heading:number) {
+  pose(height:number,pelvisQ:T.Quaternion,heading:number,brace=0) {
     this.hip.y+=height
     const v=this.offset.subVectors(this.foot,this.hip), d=v.length()
     const a=this.shin.bone.position.y, b=this.boot.bone.position.y
     const along=(a*a-b*b+d*d)/(2*d)
     v.normalize()
-    this.knee.set(this.sign*.13,0,-1)
+    this.knee.set(this.sign*(.13+.44*brace),0,-1)
     this.knee.addScaledVector(v,-v.dot(this.knee)).setLength(sqrt(Math.max(0,a*a-along*along))).addScaledVector(v,along)
     v.multiplyScalar(d).sub(this.knee)
     this.thigh.aim(this.knee,pelvisQ)
@@ -257,8 +259,23 @@ class Apprentice {
       this.shortfall=0
       this.missedContact=false
       if(p?.action==='chisel'&&!this.ladder.request(p,0))this.floor.chiselStance(p,this.order)
+      // A joined row can put the trowel just beyond the centre stance.
+      // Keep the tool on its mark and use the same reach test as the chisel.
+      if(p?.wallReach&&p.action==='bed'&&!this.floor.open(p.x,p.z)&&!this.ladder.request(p,0))
+        this.floor.chiselStance(p,this.order)
+      if(p?.action==='bendStock'&&!this.floor.open(p.x,p.z)){
+        // A loose brick or a newly planted stand can occupy the normal
+        // footprint. The blank is hand-held, so step back with both grips.
+        for(let i=1;i<=9;i++){
+          const x=p.x+sin(p.yaw)*i*.12,z=p.z+cos(p.yaw)*i*.12
+          if(!this.floor.open(x,z))continue
+          p.target.x+=x-p.x;p.target.z+=z-p.z
+          p.x=x;p.z=z
+          break
+        }
+      }
     }
-    if(!!p!==!!this.order){
+    if(!!p!==!!this.order||p!==this.order&&(p?.action==='tower'||this.order?.action==='tower')){
       this.pause=0
       this.waiting=this.blocked=this.checking=false
       this.returning=!p
@@ -275,7 +292,7 @@ class Apprentice {
     if(gap(support,this.body)>.01)out.push({...support,r:.60})
   }
   private settled(p:Step){
-    const tolerance=this.ladder.walking||this.shortfall>.12?.018:.081
+    const tolerance=this.ladder.walking||this.order?.action==='tower'||this.shortfall>.12?.018:.081
     return !this.duration&&gap(this.feet[0].stride,this.feet[1].stride)<.055&&gap(this.body,p)<tolerance&&abs(delta(this.body.yaw,p.yaw))<.05
   }
   private get squat(){
@@ -350,13 +367,15 @@ class Apprentice {
     const pivot=abs(delta(planted.yaw,facing))>.60
     const closing=side&&foot.sign*cross<0
     const yaw=planted.yaw+clamp(delta(planted.yaw,facing),-.72,.72)
-    const stride=side?.245:short?.315:.458
+    const run=this.order?.action==='tower'&&!this.ladder.active
+    const stride=side?.245:short?.315:run?.524:.458
     const t=landed||pivot||closing?0:Math.min(1,stride/len)
     this.from={...foot.stride}
     this.to={x:planted.x+dx*t,z:planted.z+dz*t,yaw}
     this.roundCorner=!this.floor.clear(this.from,this.to,traffic)
     const distance=gap(this.from,this.to)
     this.duration=pivot?.23:short?.16+Math.min(.13,distance*.25):.21+Math.min(.235,distance*.245)
+    if(run)this.duration*=pivot||short?.62:.449
     // Give each patrol its own cadence. Orders and work shuffles retain
     // their original clock and the same contact deadlines.
     if(!this.order&&!this.waiting&&!this.returning)this.duration*=1+(this.id-1)*.047+.008*sin(this.time)
@@ -402,6 +421,7 @@ class Apprentice {
       const travel=(this.from.x-this.to.x)*sin(foot.stride.yaw)+(this.from.z-this.to.z)*cos(foot.stride.yaw)
       const drive=clamp((this.reversing?-travel:travel)/.78,-.52,1)
       foot.lift=(.017+(.064+.005*(this.id-1))*stride)*arch*arch*(1+.24*roll)
+      if(this.order?.action==='tower'&&!this.ladder.active)foot.lift*=1.43
       foot.pitch=-.17*sin(2*PI*phase)*arch*drive*(.94+.28*roll)
       this.body.x=(support.x+lerp(a.x,b.x,t))*.5
       this.body.z=(support.z+lerp(a.z,b.z,t))*.5
@@ -437,7 +457,7 @@ class Apprentice {
     // the final pose to the complete skin once, immediately before rendering.
     const action=this.order?.action
     const ready=action==='chisel'?working:this.ready
-    const carrying=!ladder.active&&!ready&&(action==='empty'||action==='tipCement'||action==='refill')
+    const carrying=!ladder.active&&!ready&&(action==='empty'||action==='tipCement'||action==='refill'||action==='tower')
     this.hands.update(dt,ready||carrying?this.order:null,carrying)
     if(ladder.root&&(ladder.grip>0||this.holdingRails)){
       this.rails.pose(ladder.root,ladder.grip,ladder.step)
@@ -449,15 +469,39 @@ class Apprentice {
     }else this.shortfall=0
     this.missedContact=false
   }
+  sample(time:number,f:WatchFrame,grips?:readonly Grip[]){
+    this.time=time+this.id*2.7
+    this.body={...f.body}
+    this.moving=f.moving;this.working=f.work;this.order=f.pose
+    this.crouch=f.crouch;this.look=f.action==='inspect'?.68:0
+    this.turn=0;this.prepare=f.work
+    for(let i=0;i<2;i++){
+      const foot=this.feet[i]
+      foot.stride={...f.feet[i]}
+      foot.lift=f.feet[i].lift
+      foot.pitch=.15*Math.sin(foot.lift*17)
+    }
+    // Settle all damped channels at this sample. Footprints and tool
+    // phases themselves are continuous functions of the playback time.
+    this.pose(f.sway,4,f.sight,f.hinge,grips,f.feet,f.brace)
+    this.hands.sample(time,f.pose,f.carrying,grips)
+  }
   private torso=new V()
-  private pose(weight:number,dt=0) {
+  private pose(weight:number,dt=0,sight=0,hinge=0,grips?:readonly Grip[],supports?:WatchFrame['feet'],brace=0) {
     const {time:t,body,feet,model,look,crouch,working}=this
     const a=feet[0].stride,b=feet[1].stride
     const swing=(b.z-a.z)*cos(body.yaw)+(b.x-a.x)*sin(body.yaw)
     const free=1-working,idle=(1-this.moving)*free
     const breath=sin(t*(1.7+.12*this.id)),shift=sin(t*.93+.57*sin(t*.71))
     this.armSwing=damp(this.armSwing,swing,17,dt)
-    const level=this.ladder.elevation
+    const grade=(foot:Side)=>{
+      const recorded=supports?.[foot.sign<0?0:1].grade
+      if(recorded!==undefined)return recorded
+      const s=foot.stride
+      return this.floor.elevation(s.x+cos(s.yaw)*foot.sign*.117,s.z-sin(s.yaw)*foot.sign*.117)
+    }
+    const l=grade(feet[0]),r=grade(feet[1]),base=(l+r)*.5
+    const level=this.ladder.elevation+base
     let sway=this.ladder.locked?0:.035*weight+.026*shift*idle
     if(this.ladder.working&&this.order){
       const t=this.order.target
@@ -468,13 +512,19 @@ class Apprentice {
     model.position.set(body.x+cos(body.yaw)*sway,level,body.z-sin(body.yaw)*sway)
     this.collider.x=model.position.x
     this.collider.z=model.position.z
+    this.collider.base=base
     this.collider.top=level+1.79-.40*crouch
     this.pelvis.position.y=0
     const cut=this.order?.action==='chisel'?this.order.target:null
     // For skirting-height drops the normal squat is 10 cm short. Lower
     // the hips and hinge over the knees while both boots stay planted.
-    const kneel=cut&&!this.ladder.active?(1-smoothstep(cut.y,.045,.36))*crouch*working:0
-    const lean=this.ladder.lean+.18*kneel+(cut?clamp((gap(body,cut)-chiselReach(cut.y-level))*1.8,0,.26)*working:0)
+    const focus=grips?.length?grips[0].p.clone().lerp(grips[grips.length-1].p,.5):undefined
+    const lowGrip=focus&&!hinge?1-smoothstep(focus.y,.47,.718):0
+    const kneel=cut&&!this.ladder.active?(1-smoothstep(cut.y,.045,.36))*crouch*working:lowGrip*crouch
+    const action=this.order?.action
+    if(action==='scoop'||action==='cement')hinge=.10*crouch
+    if(action==='collect')hinge=.21*crouch
+    const lean=hinge+this.ladder.lean+.18*kneel+.13*lowGrip+(cut?clamp((gap(body,cut)-chiselReach(cut.y-level))*1.8,0,.26)*working:0)
     // Plant the hips towards the job and open the ribcage before the
     // wrists run out of reach. The head follows the target independently.
     // Ease down through the same posture if work ends above eye level.
@@ -495,15 +545,16 @@ class Apprentice {
     // extension limit. Reach remains the hard constraint on each ankle.
     const spread=Math.min(1.05,gap(a,b)/.458)
     let h=.884-.006*look+.002*breath-.411*crouch-.112*kneel+heel-.041*spread*spread*free
-    for(const foot of feet)h=Math.min(h,foot.reach(this.pelvis,body,sway,heel))
+    for(const foot of feet)h=Math.min(h,foot.reach(this.pelvis,body,sway,heel,(foot.sign<0?l:r)-base))
     this.pelvis.position.y=h
     this.collider.top-=.137*kneel
     this.pelvisQ.setFromAxisAngle(up,PI).multiply(this.pelvis.quaternion)
-    const pitch=this.order?clamp(Math.atan2(level+1.56-.41*crouch-this.order.target.y,
-      Math.max(.37,gap(body,this.order.target))),-.68,.75)*working:0
-    this.gazePitch=damp(this.gazePitch,pitch,15,dt)
+    const target=this.order?.target??focus
+    const pitch=target?clamp(Math.atan2(level+1.56-.41*crouch-target.y,
+      Math.max(.37,gap(body,target))),-.68,.75)*(this.order?working:.76):0
+    this.gazePitch=damp(this.gazePitch,sight||pitch,15,dt)
     const side=cut?clamp((cut.x-body.x)*cos(body.yaw)-(cut.z-body.z)*sin(body.yaw),-.34,.34)*working:0
-    this.chest.rotation.set(.074+.05*this.moving+.09*look+.012*breath+.26*this.gazePitch+.037*this.overhead,
+    this.chest.rotation.set(.074+(this.order?.action==='tower'?.15:.05)*this.moving+.09*look+.012*breath+.26*this.gazePitch+.037*this.overhead,
       .42*swing+.08*look-.84*side+.22*this.turn*free-.094*this.leadShoulder,
       -.031*weight+.39*side-.023*idle*shift+.024*this.leadShoulder)
     const glance=.17*idle*sin(t*.82+.65*sin(t*1.43))
@@ -514,7 +565,7 @@ class Apprentice {
     this.torso.copy(model.position).y+=h+.23
     const room=smoothstep(this.space.distance(this.torso),.46,.69)
     for(const foot of feet) {
-      foot.pose(h,this.pelvisQ,body.yaw)
+      foot.pose(h,this.pelvisQ,body.yaw,brace)
       foot.contact.visible=this.ladder.step<0
       foot.arm(foot.sign*(this.armSwing*.74+.036*idle*breath)*(.35+.65*room),look*room,t,this.prepare*room,room)
     }
@@ -587,7 +638,17 @@ export class Crew {
     }
   }
   isWorkerCollider(solid:Solid){return this.workers.some(w=>w.collider===solid)}
-  get operators():readonly {model:T.Object3D}[]{return this.workers}
+  get operators():readonly {id:number,model:T.Object3D,body:Step}[]{return this.workers}
+  lightingFloor(yard?:import('./earth').Earth){
+    this.floor.perimeter(yard)
+    return this.floor
+  }
+  sample(id:number,time:number,frame:WatchFrame|null,grips?:readonly Grip[]){
+    const w=this.workers.find(a=>a.id===id)
+    if(!w)throw Error('Missing apprentice '+id)
+    w.model.visible=!!frame
+    if(frame)w.sample(time,frame,grips)
+  }
   get firstHammer(){return this.workers[0]?.hands.hammer}
   // The elevation lens slices the scene just in front of the fittings.
   // Omit workers (including held tools and ladders) for that draw only,

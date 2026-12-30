@@ -264,19 +264,23 @@ export class HammerContact{
           if(end){
             // Read the two skins at the end of the actual wall. The finite
             // depth test leaves the doorway clear beyond either corner.
-            const gap=end*q.x-width/2
-            if(gap>.0035||q.y<0||q.y>height||q.z< -depth-.012||q.z>.046)continue
-            const x=clamp(q.x,-width/2+.0005,width/2-.0005)
+            const outside=end*q.x-width/2
+            if(outside>.0035||q.y<0||q.y>height||q.z< -depth-.012||q.z>.046)continue
+            const field=q.z<0&&q.z> -depth?w.body.field:undefined
+            const recess=field?field.endDepth(end,q.y,q.z):0
+            const gap=outside+recess
+            if(gap>.0035)continue
+            const x=end*(width/2-recess-.0005)
             const coat=w.frontAt?.(x,q.y)??0
-            const front=coat>0?coat:-w.body.contactDepth(x,q.y,false)
+            const front=coat>0?coat:field?0:-w.body.contactDepth(x,q.y,false)
             if(q.z>front+.0035)continue
-            const rear=-depth+w.body.contactDepth(x,q.y,true)
+            const rear=field?-depth:-depth+w.body.contactDepth(x,q.y,true)
             if(q.z<rear-.0035||front<rear)continue
             // A wide blade can clear the arris before clearing the whole
             // end plane. Stop at the first exit along the sight instead of
             // jumping away each time the outer corner changes sides.
             const crossGap=max(q.z-front,rear-q.z)
-            let push=.0016-gap
+            let push=.0009-gap
             if(n.z>.34||n===primary?.n&&n.z>.12){
               if(retreat.z>.0001)push=min(push,(front-q.z+.0009)*n.z/retreat.z)
               if(retreat.z<-.0001)push=min(push,(rear-q.z-.0009)*n.z/retreat.z)
@@ -284,7 +288,7 @@ export class HammerContact{
             if(crossGap<=0&&push>deepest){deepest=push;normal=n;lip=null}
             if(probe.edge&&w===aim?.wall&&gap>=-.00006&&max(gap,crossGap)<edgeGap){
               edgeGap=max(gap,crossGap)
-              const p=vec(x,q.y,clamp(q.z,rear,front)),world=p.clone().applyMatrix4(w.root.matrixWorld)
+              const p=vec(x+end*.0005,q.y,clamp(q.z,rear,front)),world=p.clone().applyMatrix4(w.root.matrixWorld)
               physical={wall:w,local:p,world,distance:world.distanceTo(camera.position),back,render:coat>0&&q.z>0}
             }
             continue
@@ -359,8 +363,9 @@ export class HammerContact{
       // side hit against the actual triangle in the cavity, within 2 mm.
       if(!physical.render&&w.body.group&&abs(skin-p.z)>.002){
         this.ray.ray.direction.set(0,0,-1).transformDirection(camera.matrixWorld)
-        this.ray.ray.origin.copy(physical.world).addScaledVector(this.ray.ray.direction,-.002)
-        this.ray.far=.004
+        const tolerance=wall?.end?.006:.002
+        this.ray.ray.origin.copy(physical.world).addScaledVector(this.ray.ray.direction,-tolerance)
+        this.ray.far=2*tolerance
         const hit=this.surfaceRay.hit(this.ray,w.body.group)
         if(hit){
           physical.world.copy(hit.point)

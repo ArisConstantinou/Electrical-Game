@@ -9,6 +9,7 @@ import {steps,type Work} from './work'
 import type {Aim} from './world'
 import {chiselReach,ladderReturn,type CrewPose} from './crew-task'
 import {bendPose} from './bend-stock'
+import {cases} from './box-row'
 import {applyInstallation,installPose,nextInstallation,type Action} from './spray-install'
 import {planSpray,related} from './spray-plan'
 import {installationGroup,installedSegment,preparePlan,readyForCrew,resolvePlanBoxes} from './crew-plan'
@@ -353,6 +354,8 @@ export class CrewOrders {
   }
   status(){
     return this.actors.slice(0,this.count).map(({motion:m,label,point,blocked,spray},id)=>{
+      const light=this.work.world.lights?.status(id)
+      if(light)return light
       const next=this.lists[id][0]
       if(label==='Available')label=this.work.world.crew?.ladderStatus?.(id)||label
       if(label==='Available'&&next)label=next.kind==='chisel'?'Chisel spray line':
@@ -439,7 +442,12 @@ export class CrewOrders {
       if(!this.sprayJobs.some(j=>related(j,run)))this.note=this.delegate(run)
     }
     if(this.waiting)this.dispatchWaiting()
-    for(let id=0;id<this.count;id++)this.tick(id,dt)
+    const lights=this.work.world.lights
+    lights?.update(dt)
+    for(let id=0;id<this.count;id++){
+      if(lights?.busy(id)){this.actors[id].motor=0;continue}
+      this.tick(id,dt)
+    }
   }
   sprayProgress(j:SprayJob){
     if(j.db)return this.work.db.progress(j.id)
@@ -448,9 +456,10 @@ export class CrewOrders {
     if(!j.ends)return line
     if(j.floor?.kind==='pipe')return j.pipeId?.96:Math.min(.88,j.floor.step*.16)
     let box=0,n=0
-    for(const mark of j.ends)if(mark){
+    for(const first of j.ends)if(first)for(const mark of cases(first,j.back)){
       n++
-      const b=this.work.boxes.items.find(a=>a.id===mark.id)
+      const b=this.work.boxes.items.find(a=>mark===first?a.id===mark.id:a.wall.spec.id===j.wall&&a.back===j.back&&
+        a.gang===mark.gang&&Math.abs(a.x-mark.x)<.0001&&Math.abs(a.y-mark.y)<.0001)
       if(b)box+=b.levelled!==false?1:.4+.4*(b.mortar??0)
     }
     const fitted=box/Math.max(1,n)
@@ -530,7 +539,7 @@ export class CrewOrders {
         if(obstacle){block(obstacle);return}
       }
     }
-    const label=task?.label??(stage<0?supplyNames[pose.action]:stage===1?'Chisel spray line':steps[stage][1])
+    const label=task?.label??(stage<0?station.paused?'Mixer paused':supplyNames[pose.action]:stage===1?'Chisel spray line':steps[stage][1])
     a.blocked=''
     if(!crew.direct(id,pose)){
       const status=crew.status(id)
@@ -543,7 +552,7 @@ export class CrewOrders {
     if(pose.action==='mix')return
     const radius=task?.db?((task.required??0)>=.11?.042:.039):stage===1?chaseRadius:.038
     if(hammer&&hit){
-      if(m.elapsed===0&&!hit.render)hit.wall.body.prepareStrike(id,hit.local,radius,Math.min(4,1+this.count))
+      if(m.elapsed===0&&!hit.render)hit.wall.body.prepareStrike(id,hit.local,radius,Math.min(4,1+this.count),undefined,w.strikeProfile(hit,radius))
     }
     const release=pose.phase>=.70
     // Orders run before the crew renders. Hold the contact frame for
@@ -649,7 +658,7 @@ export class CrewOrders {
       a.motion={i:-1,stage:-1,pose,duration,elapsed:0,applied:false}
     }
     const m=a.motion,{pose}=m
-    a.label=command.kind==='mix'?supplyNames[pose.action]:'Bend PVC · '+command.count+' left'
+    a.label=command.kind==='mix'?station.paused?'Mixer paused':supplyNames[pose.action]:'Bend PVC · '+command.count+' left'
     if(!crew.direct(id,pose)){
       const status=crew.status(id)
       a.label=status+' · '+a.label
@@ -751,7 +760,7 @@ export class CrewOrders {
       if(a.blocked){a.label=a.blocked;crew.direct(id,null);a.motion=undefined;return}
     }
     const ready=crew.direct(id,pose)
-    const task=hit?steps[m.stage][1]:supplyNames[pose.action]
+    const task=hit?steps[m.stage][1]:station.paused?'Mixer paused':supplyNames[pose.action]
     const status=crew.status(id)
     a.label=ready?task:status+' · '+task
     if(!ready){
@@ -762,7 +771,7 @@ export class CrewOrders {
     if(pose.action==='chisel'){
       if(m.elapsed===0&&hit&&!hit.render){
         // Typically zero or one other hammer lands during the wind-up.
-        hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count))
+        hit.wall.body.prepareStrike(id,hit.local,.038,Math.min(4,1+this.count),undefined,w.strikeProfile(hit,.038))
       }
     }
     // Keep an impact frame even on a slow client. Sample the trowel after

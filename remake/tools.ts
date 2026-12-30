@@ -3,13 +3,14 @@ import {finishes} from './surface'
 import {finishTool} from './tool-finish'
 import * as T from 'three'
 import {install} from './installation'
-import {initialPlan,widthOf} from './plan'
+import {initialPlan,widthOf,type Solid} from './plan'
 import type {HammerContact} from './contact'
 import {slidePack} from './battery18'
+import {brickHammer} from './brick-hammer'
 import {hammer18} from './hammer18'
 import {drill18} from './drill18'
 import {grinder18} from './grinder18'
-import {siteShovel} from './site-shovel'
+import {siteShovel,type ShovelCast} from './site-shovel'
 import {bendingSpring} from './bending-spring'
 import {pipeShears} from './pipe-shears'
 import {brickTrowel} from './brick-trowel'
@@ -20,14 +21,18 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 // Metres. The bit, blade or nozzle marks the origin. +Z points toward the operator.
 // For grips, local +Y runs up the handle and +Z exits toward the heel of the hand.
 export type ToolInput = {
-  cutPipe?:boolean, bendPipe?:number,
+  skim?:{point:T.Vector3,rotation:T.Quaternion,reach:number},paste?:number,
+  strikeTime?:number,poll?:boolean,cutPipe?:boolean, bendPipe?:number,
+  scoop?:{point:T.Vector3,elapsed:number,loaded:boolean,tray:Solid},
   stride?:number,lateral?:number,forward?:number,
-  sand?:boolean,dig?:number,tipOut?:number,wallDistance?:number,wallYaw?:number,
+  pit?:{depth:number,foot:T.Vector3},
+  cast?:ShovelCast,
+  grain?:'sand'|'cement'|'soil'|'mortar',soil?:boolean,soilPoint?:T.Vector3,sand?:boolean,dig?:number,tipOut?:number,wallDistance?:number,wallYaw?:number,
   seat?:{roll:number,progress:number,length?:number}, contactPose?:HammerContact, tool: string, moving: number, crouch: number, use: boolean, pulse: number,
   distance: number, time: number, charge: number, grounded: boolean, tilt: number, roll: number,
   bladeWidth?: number, pointed?: boolean, sprayColor?: string|number, level?: number, placed?:boolean, gang?:1|2, loaded?:boolean, flick?:number, windup?:number
 }
-export type Grip = { p:T.Vector3, q:T.Quaternion, pose:'rear'|'auxiliary', thickness:number }
+export type Grip = { p:T.Vector3, q:T.Quaternion, pose:'rear'|'auxiliary', thickness:number, roll?:number, brick?:{curl:number,weight:number} }
 export interface WorkingTool {
   root:T.Group
   right:Grip
@@ -201,6 +206,7 @@ export function buildTool(id:string,inHand=false,owner?:T.Object3D):WorkingTool 
     v,half,grip,surface,piece,form,rod,pipe,turned,plate,pivot,decal,screws,vents,knurl,support,
     battery:(x,y,z,rx=0,large=false)=>slidePack(kit,x,y,z,rx,large)}
   switch(id) {
+    case 'mason': brickHammer(kit);break
     case 'hammer': hammer18(kit);break
     case 'driver':
     case 'drill': drill18(kit,id==='drill');break
@@ -220,7 +226,7 @@ export function buildTool(id:string,inHand=false,owner?:T.Object3D):WorkingTool 
       const wall=initialPlan.walls[0]
       const casing=(gang:1|2)=>{
         const outlet={wall:wall.id,x:0,y:0,gang}
-        const model=install(outlet,{
+        const model=install(outlet,{cover:true,
           placed:true,angle:0,mortar:0,wet:0,pipe:false,bent:false,cut:false,secured:false
         },wall)
         model.position.z=.035
@@ -430,7 +436,7 @@ export function buildTool(id:string,inHand=false,owner?:T.Object3D):WorkingTool 
   // Rotation about the actual spindle leaves the hand centre on the
   // handle. A side handle, a D crossbar and a shaft need different rolls.
   const roll:Record<string,[number,number?]>={
-    spring:[.43,-.38],cutter:[.035],spray:[.08],hammer:[-.25,-.13],
+    spring:[.43,-.38],cutter:[.035],spray:[.08],hammer:[-.25,-.13],mason:[-.1],
     db:[-.35,.35],box:[-.205],level:[-.85,.85],trowel:[-2.65],hose:[.19],tape:[.03],
     drill:[-.08],driver:[-.11],shovel:[-1.26,-1.23],grinder:[2.35,.68],pvc:[.34,.73]
   }

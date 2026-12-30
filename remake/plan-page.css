@@ -7,8 +7,8 @@
 }
 #crewPlan.cp-plan canvas:focus-visible {outline:2px solid #98631d;outline-offset:1px}
 #crewPlan.cp-plan .fp-add {grid-template-columns:1fr 1fr 1fr 1.24fr}
-#crewPlan.cp-plan .fp-feed {grid-template-columns:1fr 1.2fr;margin-top:6px}
-#crewPlan.cp-plan .fp-body [data-plan=row] {background:#d2e7e0;border-color:#629086}
+#crewPlan.cp-plan .fp-feed {grid-template-columns:.73fr 1.14fr 1.32fr;margin-top:6px}
+#crewPlan.cp-plan .fp-body :is([data-join],[data-plan=row]) {background:#d2e7e0;border-color:#629086}
 #crewPlan.cp-plan .fp-edit {grid-template-columns:1fr 52px 1.16fr 1.16fr;margin-top:6px}
 #crewPlan.cp-plan .fp-step {display:grid;grid-template-columns:27px 1fr 27px;align-items:center;background:#e8e4cf}
 #crewPlan.cp-plan .fp-step b {text-align:center;white-space:nowrap;font:700 13px/1.1 Consolas,monospace}

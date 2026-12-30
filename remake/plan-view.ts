@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {toLocal,type WallPlan,type Plan} from './plan'
+import {cases} from './box-row'
 import {circuitColor,planRoutes,type PlanFixing} from './plan-layout'
 import type {World} from './world'
 import {slabGuide,slabReach} from './floor-route'
@@ -84,7 +85,7 @@ function drawDraft(canvas:HTMLCanvasElement,plan:Plan,w:WallPlan,back:boolean,po
     stroke(r.circuit)
   }
   c.setLineDash([])
-  for(const a of points){
+  for(const first of points)for(const a of cases(first,back)){
     const half=a.gang===1?.037:.072
     c.beginPath();c.rect(a.x-half,a.y-.037,2*half,.074)
     c.fillStyle='#15354dbb';c.fill();stroke(a.circuit)

@@ -4,6 +4,7 @@ import {mineral,vessel} from './mix-finish'
 import {sacks,spill,stationFloor} from './mix-stock'
 import { SiteKit, sequence, type Point, type Solid } from './site-kit'
 import type {CrewPose} from './crew-task'
+import type {LivePour} from './live-pour'
 
 const tau = Math.PI * 2
 const tilt = -.94
@@ -251,6 +252,7 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   frame.rod(steel,[-.39,.128,-.387],[-.39,.128,.387],.017,12)
   for(const s of [-1,1]) {
     const z=s*.312
+    frame.section='tyre'+s
     hoop(frame,black,[-.39,.128,z],.095,.032,'z')
     frame.rod(black,[-.39,.128,z-.025],[-.39,.128,z+.025],.092,36)
     frame.rod(paint,[-.39,.128,z-.031],[-.39,.128,z+.031],.071,32)
@@ -260,6 +262,7 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
       const a=tau*i/30
       frame.block(black,[-.39+.125*Math.cos(a),.128+.125*Math.sin(a),z],[.006,.014,.042],0,[0,0,a])
     }
+    frame.section=undefined
     frame.rod(paint,[-.39,.389,0],[-.39,.128,s*.244],.026)
     frame.rod(paint,[.381,.39,0],[.381,.035,s*.235],.022)
     frame.block(iron,[.381,.014,s*.235],[.084,.028,.093],.004)
@@ -280,6 +283,7 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   // Fixed mixer supply and moulded cable gland, routed behind the axle.
   frame.rod(black,[-.514,.61,.143],[-.514,.545,.143],.017,18)
   for(let i=0;i<5;i++)frame.rod(iron,[-.514,.549+i*.007,.143],[-.514,.552+i*.007,.143],.018,16)
+  frame.section='supply'
   const mains=new T.CatmullRomCurve3([
     [-.514,.55,.143],[-.516,.41,.154],[-.562,.14,.204],[-.596,.014,.249],
     [-.715,.009,.336],[-.893,.009,.347],[-1.02,.009,.509],[-1.11,.009,.786]
@@ -301,6 +305,7 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   for(const d of [.017,.025,.033])hoop(frame,black,[tx,ty,tz+d],.0198,.0015,'z')
   frame.rod(steel,[tx,.127,tz+.088],[tx,.151,tz+.088],.006,16)
   frame.block(paint,[tx,.152,tz+.086],[.012,.011,.078],.003)
+  frame.section=undefined
   // Engine shroud, ventilation slots, rubber switch boot and recessed buttons.
   frame.block(iron,[-.47,.73,.021],[.2,.278,.365],.025)
   frame.block(paint,[-.474,.726,.021],[.187,.296,.351],.022)
@@ -317,6 +322,9 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   for (const x of [-.54,-.401]) for(const y of [.659,.817]) {
     frame.rod(steel,[x,y,-.177],[x,y,-.168],.006,6)
   }
+  frame.flush()
+  const wheelStart=frame.root.children.length
+  frame.section='handwheel'
   hoop(frame,iron,[.47,.833,.016],.186,.012,'x')
   for(let i=0;i<4;i++) {
     const a=tau*i/4+.44
@@ -324,6 +332,9 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   }
   frame.rod(steel,[.447,.833,.016],[.489,.833,.016],.031,6)
   frame.rod(black,[.469,.751,-.151],[.555,.751,-.151],.016,12)
+  frame.flush()
+  const wheel=frame.root.children.slice(wheelStart)
+  frame.section=undefined
   // Crimped switch bezel, fixing washers and the hand wheel stop.
   for(const x of [-.439,-.506]){
     frame.block(iron,[x,.743,-.182],[.059,.063,.01],.004)
@@ -332,10 +343,12 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   for(const s of [-1,1]){
     frame.rod(steel,[.381,.031,s*.28],[.381,.031,s*.253],.025,20)
     frame.rod(iron,[.381,.031,s*.287],[.381,.031,s*.279],.017,6)
+    frame.section='tyre'+s
     for(let i=0;i<6;i++){
       const a=i*tau/6,x=-.39+.054*Math.sin(a),y=.128+.054*Math.cos(a)
       frame.rod(steel,[x,y,s*.343],[x,y,s*.349],.0068,6)
     }
+    frame.section=undefined
   }
   frame.rod(iron,[.443,.833,.016],[.454,.833,.016],.078,48)
   for(let i=0;i<14;i++){
@@ -360,7 +373,7 @@ function machine(alloy:T.Texture,plastic:T.Texture) {
   }
   frame.root.position.set(hub[0],0,hub[2])
   frame.root.name='Mixer · chassis'
-  return {frame:frame.root,drum:rotor.root,on}
+  return {frame:frame.root,drum:rotor.root,on,wheel}
 }
 
 // Cross-sections of a horizontal material surface through the inclined drum.
@@ -372,9 +385,9 @@ function mixture(grit:T.Texture) {
   m.position.set(...hub)
   m.receiveShadow=true
   m.name='Mixer · charge'
-  const fill = (y:number,color:number) => {
+  const fill = (y:number,color:number,angle=tilt) => {
     const p=g.attributes.position
-    const s=Math.sin(tilt),c=Math.cos(tilt)
+    const s=Math.sin(angle),c=Math.cos(angle)
     const widths:number[][]=[]
     for (let i=0;i<=128;i++) {
       const z=-.37+.74*i/128, axis=y*c+z*s, cross=z*c-y*s
@@ -384,6 +397,7 @@ function mixture(grit:T.Texture) {
       const r=r0+(r1-r0)*(axis-a0)/(a1-a0)
       if (r>Math.abs(cross)) widths.push([z,Math.sqrt(r*r-cross*cross)+.002])
     }
+    if(!widths.length)return
     for (let i=0;i<p.count;i++) {
       const [z,w]=widths[Math.round((i/9|0)*(widths.length-1)/56)]
       const x=w*(i%9/4-1)
@@ -403,10 +417,121 @@ export class Station {
   readonly solids: Solid[] = [
     {x:-1.675,z:2.646,w:1.116,d:.826,top:1.237},
     {x:-1.56,z:2.33,w:.338,d:.34,top:.27},
-    {x:-.711,z:2.409,w:.794,d:.529,top:.228},
-    {x:-.711,z:2.877,w:.662,d:.372,top:.415}
+    {x:-.711,z:2.409,w:.794,d:.529,top:.228,stockpile:true},
+    {x:-.711,z:2.877,w:.662,d:.372,top:.415,stockpile:true}
   ]
   running=false
+  private spinning=false
+  private startAngle=0
+  get motorOn(){return this.running||this.spinning}
+  get paused(){return this.remaining>0&&!this.running}
+  pour?:LivePour
+  private litres=0
+  private turn=0
+  private crank=new T.Vector3(.47,.833,.016)
+  private lip=new T.Vector3()
+  private handTime=0
+  private handKind?:'wheel'|'start'|'stop'
+  private held=false
+  private pushed=false
+  get handling(){return !!this.handKind}
+  // Full-flow landing zone, measured from the trunnion at empty and
+  // filled tray heights. This is only a parking cue, never a catch test.
+  landingZone(out:T.Vector3){
+    return out.copy(this.mixer.drum.position).add(this.root.position)
+  }
+  pourView(out:T.Vector3){
+    return this.mixer.frame.localToWorld(out.set(.24,.715,-.26))
+  }
+  get turning(){return this.handKind==='wheel'}
+  get grip(){
+    return T.MathUtils.smoothstep(this.handTime,0,.32)*(1-T.MathUtils.smoothstep(this.handTime,.43,.78))
+  }
+  handTarget(out:T.Vector3){
+    if(this.turning){
+      out.set(.049,-.082,-.167).applyAxisAngle(xAxis,-this.turn).add(this.crank)
+    }else{
+      const start=this.handKind==='start'
+      out.set(start?-.439:-.506,.743,start?-.20:-.206)
+    }
+    return this.mixer.frame.localToWorld(out)
+  }
+  operate(target:'drum'|'start'|'stop'|'wheel'){
+    if(this.handling)return
+    if(target==='wheel'&&(this.motorOn||this.paused||this.dry||this.carrying||this.collecting||!this.pour))
+      return this.motorOn?'Stop mixer first':'Finish mixing before tipping'
+    this.handKind=target==='drum'?(this.motorOn?'stop':'start'):target
+    this.handTime=0;this.pushed=false;this.held=target==='wheel'
+  }
+  releaseWheel(){this.held=false}
+  private setTurn(turn:number){
+    this.turn=turn
+    for(const mesh of this.mixer.wheel){
+      mesh.rotation.x=-turn
+      mesh.position.copy(this.crank).applyQuaternion(mesh.quaternion).negate().add(this.crank)
+    }
+    const angle=this.mixer.drum.rotation.x=tilt-turn*.624
+    this.lip.set(0,.319,-.195).applyAxisAngle(xAxis,angle).add(this.mixer.drum.position)
+    if(this.ready)this.pourSurface(angle,this.lip.y-hub[1],1-this.litres/16)
+    // The stream centre leaves above the lower steel lip by its radius.
+    this.lip.y+=.058
+    this.root.localToWorld(this.lip)
+    this.mixer.frame.updateMatrixWorld(true)
+  }
+  animateControls(dt:number){
+    const kind=this.handKind
+    if(!kind)return
+    this.handTime+=dt
+    if(kind==='wheel'){
+      const target=this.held&&this.handTime>=.32?.79:0
+      const prev=this.turn
+      this.setTurn(T.MathUtils.clamp(target,prev-1.42*dt,prev+1.05*dt))
+      if(this.held||this.turn>0)this.handTime=Math.min(.42,this.handTime)
+    }else if(!this.pushed&&this.handTime>=.32){
+      this.pushed=true
+      return this.power(kind)
+    }
+    if(this.handTime>=.78)this.handKind=undefined
+  }
+  // Only the visible machine accepts power commands. The sacks, pail
+  // and loose sand belong to the same scene graph but have other uses.
+  control(ray:T.Ray,limit=1.85){
+    const base=this.mixer.frame.position
+    if(Math.abs(ray.origin.x-base.x-this.root.position.x)>2.6||Math.abs(ray.origin.z-base.z)>2.6)return
+    this.raycaster.ray.copy(ray)
+    this.raycaster.far=Math.min(1.85,limit)
+    const hit=this.raycaster.intersectObject(this.root,true).find(h=>h.object.visible)
+    // Include the gaps between spokes when looking along the axle.
+    const centre=this.mixer.frame.localToWorld(this.crank.clone())
+    const t=(centre.x-ray.origin.x)/ray.direction.x
+    if(t>0&&t<=Math.min(this.raycaster.far,(hit?.distance??Infinity)+.035)&&
+      ray.at(t,new T.Vector3()).distanceTo(centre)<.202)return 'wheel'
+    if(!hit)return
+    if(this.mixer.wheel.includes(hit.object))return 'wheel'
+    let part=hit.object
+    while(part.parent&&part.parent!==this.root)part=part.parent
+    if(part!==this.mixer.frame&&part!==this.mixer.drum&&part!==this.charge.mesh)return
+    // Include the raised metal I/O symbols and the boot around each button.
+    const p=this.mixer.frame.worldToLocal(hit.point)
+    if(p.z<-.174&&Math.abs(p.y-.743)<.047&&Math.abs(p.x+.472)<.073)
+      return p.x>-.472?'start':'stop'
+    return 'drum'
+  }
+  power(target:'start'|'stop'|'drum'){
+    const start=target==='drum'?!this.motorOn:target==='start'
+    if(!start){
+      this.spinning=this.running=false
+      this.mixer.on.emissive.setHex(0)
+      return this.remaining?'Mixer paused · start to resume':'Mixer stopped'
+    }
+    if(this.ready)return 'Mortar ready · empty the drum first'
+    this.running=this.remaining>0
+    this.spinning=!this.running
+    this.mixer.on.emissive.setHex(0x20ac39)
+    return this.running?'Mixing · '+Math.ceil(this.remaining)+' s':
+      this.cemented?'Mixer on · add water with the hose':this.carrying?'Mixer on · tip in the shovel':
+      this.dry?'Mixer on · shovel in cement':'Mixer on · shovel in sand'
+  }
   servings=8
   // The player's rig listens for changes to loaded. A working apprentice
   // carries their own powder, so their stroke must not animate the player.
@@ -420,6 +545,13 @@ export class Station {
   // Explicit batches may be ordered with a full pail. Preserve the existing
   // supply and decant the next eight portions when the pail is exhausted.
   private reserve=0
+  // A partial pour can leave less than a whole two-litre trowel dose.
+  private residue=0
+  receiveMortar(){
+    this.servings++
+    this.mixed=true
+    this.update(0)
+  }
   get sparePortions(){return this.reserve}
   // The initial practice pail is available for manual work. Apprentice
   // installations require mortar actually mixed at this station.
@@ -435,11 +567,36 @@ export class Station {
   private readonly stock=sand(this.grit)
   private readonly pail=bucket(this.grit,this.alloy,this.plastic)
   private readonly cement=sacks(this.grit)
+  private readonly powder=(this.cement.getObjectByName('Open cement sack') as T.Mesh).geometry
+  private readonly original=this.powder.getAttribute('position').clone()
+  private powderCut=-1
+  private cutPowder(depth:number){
+    if(depth===this.powderCut)return
+    this.powderCut=depth
+    const p=this.powder.attributes.position,rest=this.original
+    for(let i=0;i<p.count;i++){
+      const x=rest.getX(i)+.08,z=rest.getZ(i)+.02
+      const f=Math.max(0,1-(x/.099)**2-(z/.058)**2)
+      p.setY(i,rest.getY(i)-depth*.049*f*f)
+    }
+    p.needsUpdate=true
+    this.powder.computeVertexNormals();this.powder.computeBoundingSphere()
+  }
+  blade?:{point:T.Vector3,elapsed:number,cement:boolean}
+  get digging(){return this.blade?this.blade.elapsed/.93:0}
+  get cementLoad(){return this.carrying&&this.dry||this.cemented}
   private readonly charge=mixture(this.grit)
   private readonly root=new T.Group()
   // SunCasters tracks drum rotation, bucket fill and the sand buffer's
   // position version. Only resting parts stay in the saved depth map.
   get trackedCasters(){return this.root}
+  // Keep the wet surface horizontal while the drum tilts. At the end
+  // of the pour the last thin residue drops back under the rim.
+  pourSurface(angle:number,lip:number,poured:number){
+    const y=Math.min(-.092,lip+.049-.037*poured)-.054*T.MathUtils.smoothstep(poured,.86,1)
+    this.charge.fill(y,0x837965,angle)
+    this.charge.mesh.material.roughness=.54
+  }
 
   constructor(scene:T.Scene) {
     this.root.name='Mortar station'
@@ -456,11 +613,20 @@ export class Station {
   }
   save(){
     const {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings,reserve}=this
-    return {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings,reserve}
+    return {running,loaded,workerLoad,dry,ready,remaining,cemented,collecting,mixed,servings,reserve,
+      spinning:this.spinning,angle:this.mixer.drum.rotation.y,startAngle:this.startAngle,
+      litres:this.litres,turn:this.turn,stream:this.pour?.save()??[],residue:this.residue}
   }
   restore(s:ReturnType<Station['save']>){
     this.running=!!s.running;this.loaded=!!s.loaded;this.dry=!!s.dry
     this.ready=!!s.ready;this.remaining=s.remaining
+    this.litres=this.ready?T.MathUtils.clamp(s.litres??16,0,16):0
+    this.residue=T.MathUtils.clamp(s.residue??0,0,2)
+    this.pour?.reset(s.stream)
+    this.handKind=undefined;this.held=false
+    this.spinning=!!s.spinning&&!this.remaining&&!this.ready
+    this.startAngle=s.startAngle??0
+    this.mixer.drum.rotation.y=s.angle??0
     this.workerLoad=!!s.workerLoad
     // Older shifts treated the sand in the drum as premixed dry mortar.
     this.cemented=s.cemented??this.dry
@@ -468,28 +634,34 @@ export class Station {
     this.mixed=!!s.mixed
     this.servings=s.servings??this.servings
     this.reserve=Number.isSafeInteger(s.reserve)&&s.reserve>0?s.reserve:0
-    this.stock.dig(this.carrying||this.dry||this.running||this.ready ? .63 : 0)
-    this.mixer.on.emissive.setHex(this.running?0x20ac39:0)
+    this.blade=undefined
+    this.stock.dig(this.carrying||this.dry||this.remaining||this.ready ? .63 : 0)
+    this.cutPowder(this.cementLoad||this.remaining||this.ready?1:0)
+    this.mixer.on.emissive.setHex(this.motorOn?0x20ac39:0)
     this.charge.fill(-.216,0xaaa79e)
     if(this.dry)this.charge.fill(this.cemented?-.106:-.121,this.cemented?0xbdb9ad:0xe7bd7e)
-    if(this.running||this.ready){
+    if(this.remaining||this.ready){
       this.charge.fill(-.092,0x89765a)
       this.charge.mesh.material.roughness=.54
       if(this.ready)this.charge.mesh.material.color.copy(wet)
     }
+    this.setTurn(T.MathUtils.clamp(s.turn??0,0,.79))
     this.update(0)
     this.root.updateMatrixWorld(true)
   }
 
   reset() {
     this.running=this.loaded=this.workerLoad=this.dry=this.ready=false
+    this.litres=this.residue=0;this.handKind=undefined;this.held=false
+    this.pour?.reset();this.setTurn(0)
     this.cemented=this.collecting=this.mixed=false
     this.remaining=0
     this.previous=-1
     this.servings=8
     this.reserve=0
-    this.stock.dig(0)
-    this.mixer.drum.rotation.y=0
+    this.blade=undefined;this.stock.dig(0);this.cutPowder(0)
+    this.spinning=false
+    this.startAngle=this.mixer.drum.rotation.y=0
     this.mixer.on.emissive.setHex(0)
     this.charge.fill(-.216,0xaaa79e)
     this.update(0)
@@ -497,7 +669,7 @@ export class Station {
   }
 
   private nextSupply(){
-    if(this.running)return 'mix'
+    if(this.remaining)return 'mix'
     if(this.ready)return this.collecting?'refill':'collect'
     if(this.cemented)return 'water'
     if(this.dry)return this.carrying?'tipCement':'cement'
@@ -528,7 +700,7 @@ export class Station {
   supplyAct(action:string,requested=false):boolean {
     // Revalidate the action when the hand reaches its target. The player
     // may have supplied an ingredient while the apprentice was walking.
-    if((!requested&&!this.needsMix)||this.running||action!==this.nextSupply())return false
+    if(this.turning||this.turn||(!requested&&!this.needsMix)||this.running||action!==this.nextSupply())return false
     const p=this.supplyPose(),eye=new T.Vector3(p.x,1.56,p.z)
     const ray=new T.Ray(eye,p.target.clone().sub(eye).normalize())
     this.transfer(p.tool,ray,true,requested)
@@ -540,6 +712,7 @@ export class Station {
   }
 
   private transfer(tool:string,ray:T.Ray,crew:boolean,requested=false):string|null {
+    if(this.turning||this.turn)return 'Wait for the drum to return'
     this.raycaster.ray.copy(ray)
     this.raycaster.far=tool==='hose'?4.2:tool==='shovel'?2.15:tool==='trowel'?2.05:1.85
     this.mixer.drum.updateMatrixWorld(true)
@@ -547,7 +720,7 @@ export class Station {
     // A sightline through the empty opening can miss the far inner
     // wall of the drum at the very same reach as the front lip.
     let atMouth=false
-    if(tool==='shovel'&&this.carrying||tool==='trowel'&&this.ready){
+    if(tool==='shovel'&&this.carrying||tool==='trowel'&&this.ready||tool==='hose'&&this.cemented){
       const center=this.mixer.drum.localToWorld(new T.Vector3(0,.318,0))
       const normal=new T.Vector3(0,1,0).transformDirection(this.mixer.drum.matrixWorld)
       const point=ray.intersectPlane(new T.Plane().setFromNormalAndCoplanarPoint(normal,center),new T.Vector3())
@@ -556,6 +729,7 @@ export class Station {
     }
     if(!hit&&!atMouth)return null
     if(this.running)return 'Mixing · '+Math.ceil(this.remaining)+' s'
+    if(this.remaining)return 'Mixer paused · press Start to resume'
     const target=atMouth?this.mixer.drum:hit!.object
     const pail=target.parent===this.pail.group
     const sand=target===this.stock.heap
@@ -571,17 +745,23 @@ export class Station {
       }
       if(crew&&!pail)return 'Transfer the mortar into the pail'
       this.collecting=false
-      if(requested&&this.mixed)this.reserve+=this.servings
+      const portions=(this.litres+this.residue)/2
+      this.residue=2*(portions-Math.floor(portions))
+      const available=Math.floor(portions)+(this.mixed?this.servings:0)
+      this.reserve+=Math.max(0,available-8)
       this.mixed=true
-      this.servings=8
+      this.servings=Math.min(8,available)
+      this.litres=0
       this.ready=false
       this.charge.fill(-.216,0xaaa79e)
-      this.stock.dig(0)
+      this.stock.dig(0);this.cutPowder(0)
       this.update(0)
-      return 'Pail refilled · 8 portions'
+      return 'Pail refilled · '+this.servings.toFixed(1)+' portions'
     }
     if(this.cemented) {
       if(tool!=='hose'||!machine)return 'Add water · aim the hose at the mixer'
+      this.startAngle=this.mixer.drum.rotation.y
+      this.spinning=false
       this.running=true
       this.cemented=this.dry=false
       this.remaining=duration
@@ -593,6 +773,7 @@ export class Station {
     if(this.carrying) {
       if(tool!=='shovel'||!machine)return 'Tip the shovel into the mixer'
       this.loaded=this.workerLoad=false
+      this.blade=undefined
       if(this.dry){
         this.cemented=true
         this.charge.fill(-.106,0xbdb9ad)
@@ -605,17 +786,36 @@ export class Station {
     if(this.dry){
       if(tool!=='shovel'||!sacks)return 'Scoop cement from the open sack'
       this.workerLoad=crew;this.loaded=!crew
+      if(crew)this.cutPowder(1)
+      else this.blade={point:this.cement.localToWorld(new T.Vector3(-.080,.43,-.02)),elapsed:.001,cement:true}
       return 'Cement loaded · tip it into the mixer'
     }
     if(sand&&tool==='shovel') {
       this.workerLoad=crew;this.loaded=!crew
-      this.stock.dig(.63)
+      if(crew)this.stock.dig(.63)
+      else this.blade={point:hit!.point.clone(),elapsed:.001,cement:false}
       return 'Shovel loaded · tip it into the mixer'
     }
     return sacks?'Add sand before cement':'Use the shovel on the sand pile'
   }
 
   update(dt:number) {
+    if(this.turn&&!this.turning)this.setTurn(Math.max(0,this.turn-1.42*dt))
+    if(this.pour&&(this.turn||this.pour.active)){
+      const flow=this.ready?T.MathUtils.smoothstep(this.turn,.44,.765)*Math.min(1,.32+this.litres/3):0
+      this.litres-=this.pour.step(dt,this.lip,flow,this.litres)
+      if(this.ready&&this.litres<1e-7){
+        this.litres=0;this.ready=false
+        this.charge.fill(-.216,0xaaa79e)
+        this.stock.dig(0);this.cutPowder(0)
+      }
+    }
+    if(this.blade){
+      const cut=T.MathUtils.smoothstep(this.blade.elapsed+=dt,.29,.49)
+      if(this.blade.cement)this.cutPowder(cut)
+      else if(cut>0&&this.blade.elapsed<.49+dt)this.stock.dig(.63*cut)
+      if(this.blade.elapsed>=.93)this.blade=undefined
+    }
     if(this.servings<=0&&this.reserve){
       this.servings=Math.min(8,this.reserve)
       this.reserve-=this.servings
@@ -627,6 +827,7 @@ export class Station {
       this.pail.fill.visible=this.servings>0
       this.previous=this.servings
     }
+    if(this.spinning)this.mixer.drum.rotation.y=(this.mixer.drum.rotation.y+dt*2.35)%tau
     if(!this.running)return
     this.remaining=Math.max(0,this.remaining-dt)
     const elapsed=duration-this.remaining
@@ -634,11 +835,12 @@ export class Station {
     const ramp=.42
     const distance=elapsed<ramp ? elapsed*elapsed/(2*ramp)
       : this.remaining<ramp ? duration-ramp-this.remaining**2/(2*ramp) : elapsed-ramp/2
-    this.mixer.drum.rotation.y=distance*2.35
+    this.mixer.drum.rotation.y=this.startAngle+distance*2.35
     this.charge.mesh.material.color.setHex(0x89765a).lerp(wet,elapsed/duration)
     if(!this.remaining){
       this.running=false
       this.ready=true
+      this.litres=16
       this.mixer.on.emissive.setHex(0)
       this.mixer.drum.updateMatrixWorld(true)
     }
@@ -646,3 +848,4 @@ export class Station {
 }
 
 const wet=new T.Color(0x837965)
+const xAxis=new T.Vector3(1,0,0)
