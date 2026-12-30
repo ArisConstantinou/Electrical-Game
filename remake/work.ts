@@ -403,6 +403,8 @@ export class Work{
     const side=this.entrySide(hit)
     const tip=this.world.rig.tipWorld(new T.Vector3())
     const camera=this.world.camera
+    const head=camera.quaternion.clone()
+    if(camera.rotation.x>0)head.multiply(new T.Quaternion().setFromAxisAngle(v(1,0,0),-camera.rotation.x))
     const p=new T.Vector3()
     let best=.015,contact:Aim|null=null
     // Sample sections of the forging behind the cutting edge too. The
@@ -412,7 +414,7 @@ export class Work{
     for(const [recess,lo,hi,radius] of sections)for(let row=0;row<=4;row++){
       for(let i=-4;i<=4;i++){
         const height=lo+(hi-lo)*row/4
-        p.set(i*radius/4,height,recess).multiplyScalar(.001).applyQuaternion(camera.quaternion).add(tip)
+        p.set(i*radius/4,height,recess).multiplyScalar(.001).applyQuaternion(head).add(tip)
         wall.root.worldToLocal(p)
         if(side){
           const d=wall.body.field.endDepth(side,p.y,p.z)
@@ -445,11 +447,35 @@ export class Work{
     this.forecastAge=0
     // Slots 0–2 belong to the crew. Only a settled, actual blade contact
     // may plan a patch. Live damage and tile-by-tile verification still win.
-    contact.wall.body.prepareStrike(3,contact.local,this.pointed?.014:this.blade*.76,1,this.bladeDirection(contact),this.strikeProfile(contact))
+    contact.wall.body.prepareStrike(3,contact.local,this.impactRadius,1,this.bladeDirection(contact),this.strikeProfile(contact))
+  }
+  get impactRadius(){
+    return this.tool==='mason'?(this.poll?.042:.027):this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
+  }
+  private rimHit?:Aim|null
+  get impactTarget(){
+    if(this.tool==='hammer')return this.hammer.strike??this.contact
+    if(this.tool==='mason')return this.rimHit===undefined?this.contact:this.rimHit
+    return null
+  }
+  private fittingObstruction(hit:Aim){
+    const hand=this.tool==='mason',demo=this.tool==='hammer'
+    if(this.db.protectedAt(hit.wall,hit.local.x,hit.local.y,hit.back,hand?.044:demo?.04:.012))return 'DB-01 · Fitting in the way'
+    if(this.boxes.near(hit,hand?.045:demo?.024:.012))return 'Box here · 5 to lift'
+    if(this.pvc.near(hit,hand||demo?.065:.032))return 'PVC here · L then R to lift'
+  }
+  private installedAt(hit:Aim){
+    const i=this.aimed,j=this.jobs[i],o=this.outlets[i]
+    if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058)return 'Remove the box first'
+    if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069)return 'PVC in this channel'
+  }
+  canStrike(hit:Aim){
+    return !this.reach&&(this.tool==='mason'||this.hammer.strike===hit)&&
+      !this.crewPours.has(this.aimed)&&!this.fittingObstruction(hit)&&!this.installedAt(hit)
   }
   cut(hit:Aim,crew=false,crewRadius=.038){
     const {wall,local:p}=hit
-    const r=crew?crewRadius:this.tool==='mason'?(this.poll?.042:.027):this.tool==='grinder'?.012:this.pointed?.014:this.blade*.76
+    const r=crew?crewRadius:this.impactRadius
     if(this.db.protectedAt(wall,p.x,p.y,hit.back,r))return
     const before=this.stage
     let d=0
@@ -487,6 +513,7 @@ export class Work{
     return true
   }
   sense(hit:Aim|null,dt=1/60,held=false){
+    this.rimHit=undefined
     if(this.tool==='hammer'){
       hit=this.hammer.solve(this.world.camera,this.world.masonry??this.world.walls,hit,dt,held,this.blade,this.pointed,this.roll,this.tilt,this.world.barrier)
       this.anticipateStrike(dt)
@@ -703,7 +730,7 @@ export class Work{
     if(this.holdStopped||this.cooldown>0||(!(down||pressed)&&!(t==='trowel'&&released)))return
     let hit=this.contact
     if(t==='mason'&&hit&&!this.reach&&!canTouch){
-      hit=this.rimContact(hit)
+      hit=this.rimHit=this.rimContact(hit)
       if(!hit){this.report('Head obstructed · widen the edges');return}
       canTouch=true
     }
@@ -716,9 +743,9 @@ export class Work{
       this.fitPanel(db,dt,pressed,released,cast)
       return
     }
-    if(['mason','hammer','grinder','drill','driver'].includes(t)&&this.db.protectedAt(hit.wall,hit.local.x,hit.local.y,hit.back,t==='mason'?.044:t==='hammer'?.04:.012)){
-      if(pressed)this.report('DB-01 · Fitting in the way')
-      return
+    if(['mason','hammer','grinder','drill','driver'].includes(t)){
+      const obstruction=this.fittingObstruction(hit)
+      if(obstruction){if(pressed)this.report(obstruction);return}
     }
     if(this.freeBox){
       if(pressed&&!this.casting){
@@ -737,21 +764,13 @@ export class Work{
       }
       return
     }
-    if(['mason','hammer','grinder','drill','driver'].includes(t)&&this.boxes.near(hit,t==='mason'?.045:t==='hammer'?.024:.012)){
-      if(pressed)this.report('Box here · 5 to lift')
-      return
-    }
-    if(['mason','hammer','grinder','drill','driver'].includes(t)&&this.pvc.near(hit,t==='mason'||t==='hammer'?.065:.032)){
-      if(pressed)this.report('PVC here · L then R to lift')
-      return
-    }
     const i=this.aimed,j=this.jobs[i],o=this.outlets[i]
     if(j&&this.crewPours.has(i)){if(pressed)this.report('Mortar settling');return}
     if(j&&!j.secured&&this.selected!==i){this.selected=i;this.drawGuide()}
     if(t==='hammer'||t==='mason'||t==='grinder'){
       if(t==='hammer'&&this.hammer.strike!==hit)return
-      if(j?.placed&&Math.abs(hit.local.x-o.x)<widthOf(o)*.5+.02&&Math.abs(hit.local.y-o.y)<.058){this.report('Remove the box first');return}
-      if(j?.pipe&&distanceToRun(hit.local,this.paths[i])<.069){this.report('PVC in this channel');return}
+      const installed=this.installedAt(hit)
+      if(installed){this.report(installed);return}
     }
     this.working=true
     if(this.repeat>0)return

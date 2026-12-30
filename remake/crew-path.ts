@@ -194,11 +194,7 @@ export class CrewPath {
     }
     return true
   }
-  // Trace backwards through a 10 cm grid, then pull the route taut with
-  // continuous clearance checks. The final stance is never grid-snapped.
-  waypoint(a:GroundPoint,b:GroundPoint,traffic:Traffic[]):GroundPoint|null{
-    if(!this.open(b.x,b.z)||traffic.some(p=>gap(b,p)<p.r))return null
-    if(this.clear(a,b,traffic))return b
+  private cells(traffic:Traffic[]){
     if(!this.grid){
       this.grid=new Uint8Array(count)
       for(let k=0;k<count;k++){
@@ -214,6 +210,64 @@ export class CrewPath {
         if((.1*x-p.x)**2+(.1*z-p.z)**2<r*r)allowed[centre(x,z)]=0
       }
     }
+    return allowed
+  }
+  private expand(k:number,allowed:Uint8Array,tail:number){
+    const {next,queue}=this
+    for(const m of moves){
+      const j=k+m
+      if(!allowed[j]||next[j]!==-1)continue
+      if(Math.abs(m)>1&&Math.abs(m)!==width){
+        const z=m>0?width:-width
+        if(!allowed[k+z]||!allowed[j-z])continue
+      }
+      next[j]=k;queue[tail++]=j
+    }
+    return tail
+  }
+  // Many candidate stances share the same origin and traffic during one
+  // lighting request. Flood once, retaining exact sweeps at both ends.
+  // Never reuse this snapshot across ticks or after a stand is planted.
+  reachability(a:GroundPoint,traffic:Traffic[]){
+    let reached:Uint8Array|undefined
+    const flood=()=>{
+      const allowed=this.cells(traffic),{next,queue}=this
+      let tail=0,reach=.35
+      for(const p of traffic)reach=Math.max(reach,p.r-gap(a,p)+.25)
+      next.fill(-1)
+      for(let x=Math.ceil((a.x-reach)*10);x<=(a.x+reach)*10;x++)
+        for(let z=Math.ceil((a.z-reach)*10);z<=(a.z+reach)*10;z++){
+          if(Math.abs(x)>dx||Math.abs(z)>dz)continue
+          const k=centre(x,z)
+          if(allowed[k]&&gap(a,point(k))<reach&&this.clear(a,point(k),traffic)){
+            queue[tail++]=k;next[k]=k
+          }
+        }
+      for(let head=0;head<tail;head++){
+        const k=queue[head]
+        tail=this.expand(k,allowed,tail)
+        allowed[k]=2
+      }
+      return allowed
+    }
+    return (b:GroundPoint)=>{
+      if(traffic.some(p=>gap(b,p)<p.r))return false
+      if(!reached&&this.clear(a,b,traffic))return true
+      reached??=flood()
+      const gx=Math.round(b.x*10),gz=Math.round(b.z*10)
+      for(let x=gx-1;x<=gx+1;x++)for(let z=gz-1;z<=gz+1;z++){
+        const k=centre(x,z)
+        if(reached[k]===2&&this.clear(point(k),b,traffic))return true
+      }
+      return this.clear(a,b,traffic)
+    }
+  }
+  // Trace backwards through a 10 cm grid, then pull the route taut with
+  // continuous clearance checks. The final stance is never grid-snapped.
+  waypoint(a:GroundPoint,b:GroundPoint,traffic:Traffic[]):GroundPoint|null{
+    if(!this.open(b.x,b.z)||traffic.some(p=>gap(b,p)<p.r))return null
+    if(this.clear(a,b,traffic))return b
+    const allowed=this.cells(traffic)
     let head=0,tail=0
     const next=this.next,queue=this.queue
     next.fill(-1)
@@ -238,15 +292,7 @@ export class CrewPath {
         }
         if(best)return best
       }
-      for(const m of moves){
-        const j=k+m
-        if(!allowed[j]||next[j]!==-1)continue
-        if(Math.abs(m)>1&&Math.abs(m)!==width){
-          const z=m>0?width:-width
-          if(!allowed[k+z]||!allowed[j-z])continue
-        }
-        next[j]=k;queue[tail++]=j
-      }
+      tail=this.expand(k,allowed,tail)
     }
     return null
   }

@@ -2,6 +2,15 @@ import type {LooseUnit} from './bearing'
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
 import { pryShell } from './shell'
 export type Strike={head:'point'|'flat'|'peen'|'poll',angle:number,back:boolean,side?:number}
+// Nominal load contour in wall metres. Grain, voids and fatigue modulate
+// the break after this initial contact, never the aiming guide.
+export function impactMetric(head:Strike['head']|undefined,edge:number,cross:number,end=false){
+  if(end)return Math.hypot(edge,cross*(head==='peen'?1.55:head==='flat'?1.16:.91))
+  if(head==='flat')return Math.hypot(edge,cross*1.52)
+  if(head==='peen')return Math.hypot(edge,cross*2.65)
+  if(head==='poll')return Math.max(Math.abs(edge),Math.abs(cross))+.19*Math.min(Math.abs(edge),Math.abs(cross))
+  return Math.sqrt(edge*edge+cross*cross)
+}
 export type Loss = {crushed:number[], detached:number[]}
 
 // Coordinates in the lattice run into the wall, opposite local Z. Each column
@@ -441,7 +450,7 @@ export class Bond {
         // punch isolated pinholes above and below the broken shell.
         const grainEdge=noise(k*.79,j*.32,this.seed+this.blows)
         const lobe=1+.16*Math.sin(3*Math.atan2(b,a)+phase)+.23*(grainEdge-.5)
-        const q=Math.hypot(a,b*(head==='peen'?1.55:head==='flat'?1.16:.91))/(r*lobe)
+        const q=impactMetric(head,a,b,true)/(r*lobe)
         // A thin vertical web sheds a longer flake into the adjacent
         // chamber. Transverse ribs arrest the split at each cell edge.
         const web=this.upright&&!(this.perforated&(1<<k))
@@ -526,10 +535,7 @@ export class Bond {
       const lobe = 1 + .12 * Math.sin(theta * 3 + phase) + .09 * Math.cos(theta * 5 - phase) +
         .18 * (grain(i, j, this.seed) - .5)
       const edge=a*along+b*across,cross=b*along-a*across
-      const footprint=head==='flat'?Math.hypot(edge,cross*1.52):
-        head==='peen'?Math.hypot(edge,cross*2.65):
-        head==='poll'?Math.max(Math.abs(edge),Math.abs(cross))+.19*Math.min(Math.abs(edge),Math.abs(cross)):
-        Math.sqrt(a*a+b*b)
+      const footprint=head?impactMetric(head,edge,cross):Math.sqrt(a*a+b*b)
       const q = i === cx && j === cy ? 0 : footprint / (r * lobe)
       if (q >= 1) continue
       const joint=this.mortar(i,j),foam=this.foam(j),mortar=joint&&!this.upright,contact=1-q*q

@@ -23,7 +23,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 export type ToolInput = {
   skim?:{point:T.Vector3,rotation:T.Quaternion,reach:number},paste?:number,
   strikeTime?:number,poll?:boolean,cutPipe?:boolean, bendPipe?:number,
-  scoop?:{point:T.Vector3,elapsed:number,loaded:boolean,tray:Solid},
+  scoop?:{point:T.Vector3,elapsed:number,loaded:boolean,tray:Solid,paste?:number},
   stride?:number,lateral?:number,forward?:number,
   pit?:{depth:number,foot:T.Vector3},
   cast?:ShovelCast,

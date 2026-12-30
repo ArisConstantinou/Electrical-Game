@@ -4,6 +4,7 @@ import {cartModel,WetLoad,capacity,kgPerLitre,type Scar} from './wet-load'
 import {BarrowMotion,axle,driver,type Drive} from './barrow-motion'
 import {Spills,type SpillSave} from './barrow-spills'
 import type {World} from './world'
+import type {FreeTrowel} from './free-trowel'
 
 const V=T.Vector3,up=new V(0,1,0)
 const {min,max,abs,hypot,sin,cos,PI}=Math
@@ -19,7 +20,7 @@ for(const s of [-1,1]){
   for(const z of [-.432,.432])supports.push(new V(s*.288,.705+.05*z,z))
   supports.push(new V(s*.309,.705,-1.01),new V(s*.361,.705,0),new V(s*.2,.2,.62))
 }
-type Action={deposit:boolean,point:T.Vector3,elapsed:number,applied:boolean,mark?:Scar}
+type Action={deposit:boolean,point:T.Vector3,elapsed:number,applied:boolean,mark?:Scar,blade?:FreeTrowel}
 export type CartSave={
   x:number,z:number,yaw:number,spin:number,flipped?:boolean,pitch?:number,roll?:number,mass:number,shovel:number,
   spills:SpillSave,marks:Scar[],patches:number[][]
@@ -55,6 +56,7 @@ export class Barrow{
   private steering:Drive={forward:0,bearing:0,fast:false}
   report?:(s:string)=>void
   sound?:()=>void
+  blade?:FreeTrowel
   constructor(private world:World){
     this.root.name='Site wheelbarrow'
     world.scene.add(this.root)
@@ -68,7 +70,7 @@ export class Barrow{
   get pointOfUse(){return this.action?.point}
   get dipping(){
     const a=this.action
-    if(a?.mark)return {point:a.point,elapsed:a.elapsed,loaded:a.applied,tray:this.solids[0]}
+    if(a?.mark)return {point:a.point,elapsed:a.elapsed,loaded:a.applied&&(!a.blade||a.blade.loaded),tray:this.solids[0],paste:a.blade?.fraction}
   }
   get digging(){return this.action&&!this.action.deposit&&!this.action.mark?this.action.elapsed/.95:0}
   reach(camera:T.PerspectiveCamera){
@@ -192,6 +194,8 @@ export class Barrow{
     }
     site.solids.push(...this.solids)
     this.present()
+    // A parked cart never takes a driving step after a restore.
+    this.world.crew?.refreshProps()
     this.cargo.show(this.mass)
   }
   private clear(x:number,z:number,y:number,r:number,height:number){
@@ -285,6 +289,29 @@ export class Barrow{
     if(!this.touch?.matches)this.report?.('Shift to run · E to park')
     return true
   }
+  // Called after target() has transformed the sight ray into tray space.
+  // A low fill exposes a narrower bottom. Keep the draw inside the steel
+  // reach while the toe still passes under the aimed spot.
+  private trayPoint(){
+    const ray=this.boxRay
+    if(ray.direction.y>-.14||!this.world.player.grounded)return
+    const fill=clamp(this.mass/14,0,1)
+    const width=.122+.024*fill,length=.12+.096*fill
+    let x=0,z=0
+    for(let i=0;i<3;i++){
+      const d=(this.cargo.height(x,z)-ray.origin.y)/ray.direction.y
+      const local=ray.at(d,this.dir)
+      x=clamp(local.x,-width,width);z=clamp(local.z,-length,length)
+    }
+    if(abs(this.dir.x)>.34||abs(this.dir.z)>.47)return
+    const point=new V(x,this.cargo.height(x,z),z).applyMatrix4(this.root.matrixWorld)
+    if(point.distanceTo(this.ray.origin)>1.86||!this.sight(point))return
+    return {point,x,z}
+  }
+  get canDip(){
+    return this.motion.phase==='parked'&&this.mass>0&&!this.blade?.loaded&&!this.world.station.loaded&&
+      !this.world.digging.loaded&&!this.world.digging.busy&&!!this.trayPoint()
+  }
   use(tool:string){
     const w=this.world,m=this.motion
     if(!this.root.visible||m.driving||this.action||w.digging.loaded||w.digging.busy||w.station.loaded)return false
@@ -307,26 +334,17 @@ export class Barrow{
       }
       return true
     }
-    if(tool!=='trowel'||!aimed||m.phase!=='parked')return false
-    if(w.station.servings>=8)this.report?.('Pail full · use some mortar first')
-    else if(this.mass<lump-1e-5)this.report?.('Less than one mortar portion left')
+    if((tool!=='trowel'&&tool!=='pail')||!aimed||m.phase!=='parked')return false
+    const blade=tool==='trowel'?this.blade:undefined
+    if(this.blade?.loaded)return true
+    if(!blade&&w.station.servings>=8)this.report?.('Pail full · use some mortar first')
+    else if(blade?this.mass<=0:this.mass<lump-1e-5)this.report?.(blade?'Empty tray':'Less than one mortar portion left')
     else{
-      // Project through the opening, past the rim box and onto the
-      // current wet surface. Keep the whole stroke inside the flared tray.
-      const ray=this.boxRay
-      if(ray.direction.y>-.14){this.report?.('Aim down into the tray');return true}
-      let x=0,z=0
-      for(let i=0;i<3;i++){
-        const d=(this.cargo.height(x,z)-ray.origin.y)/ray.direction.y
-        const local=ray.at(d,this.dir)
-        x=clamp(local.x,-.146,.146);z=clamp(local.z,-.216,.216)
-      }
-      const point=new V(x,this.cargo.height(x,z),z).applyMatrix4(this.root.matrixWorld)
-      if(!w.player.grounded||point.distanceTo(this.ray.origin)>1.86||!this.sight(point)){
-        this.report?.('Step closer to the tray');return true
-      }
-      const mark={x,z,angle:w.player.yaw-m.yaw+1.35,amount:1}
-      this.action={deposit:false,point,elapsed:0,applied:false,mark}
+      const contact=this.trayPoint()
+      if(!contact){this.report?.('Step closer and aim down into the tray');return true}
+      const {x,z,point}=contact
+      const mark={x,z,angle:w.player.yaw-m.yaw+1.35,amount:blade?.42:1}
+      this.action={deposit:false,point,elapsed:0,applied:false,mark,blade}
       this.sound?.()
     }
     return true
@@ -358,10 +376,18 @@ export class Barrow{
       const a=this.action
       a.elapsed+=dt
       if(a.mark&&!a.applied&&a.elapsed>.315&&a.elapsed<.49)
-        this.cargo.show(this.mass,0,{...a.mark,amount:smoothstep(a.elapsed,.315,.49)})
+        this.cargo.show(this.mass,0,{...a.mark,amount:a.mark.amount*smoothstep(a.elapsed,.315,.49)})
       if(!a.applied&&a.elapsed>=.49){
         if(a.mark){
-          if(this.world.station.servings<8){
+          if(a.blade){
+            // Transfer once at actual blade contact. Aborting the reach
+            // before this frame must leave both inventories unchanged.
+            const taken=a.blade.takeFromTray(this.mass)
+            if(taken>0){
+              this.mass-=taken
+              this.cargo.scrape({...a.mark,amount:a.mark.amount*Math.sqrt(a.blade.fraction)})
+            }
+          }else if(this.world.station.servings<8){
             this.cargo.scrape(a.mark)
             this.mass=max(0,this.mass-lump)
             this.world.station.receiveMortar()

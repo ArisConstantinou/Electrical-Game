@@ -41,9 +41,10 @@ export function exitRoute(floor:CrewPath,p:GroundPoint,at:GroundPoint,origin:Gro
   }
   return false
 }
-export function placement(w:World,floor:CrewPath,id:number,other:Placement[],from?:GroundPoint,retry=0):Placement|undefined{
+export function placement(w:World,floor:CrewPath,id:number,other:Placement[],from?:GroundPoint,retry=0,
+  reachable?: (at:GroundPoint)=>boolean):Placement|undefined{
   const pad=pads[id]
-  const traffic=[{x:w.player.x,z:w.player.z,r:.647}]
+  if(from)reachable??=floor.reachability(from,[{x:w.player.x,z:w.player.z,r:.647}])
   // Walk outward from a preferred anchor and rotate the installer's
   // stance independently of the final light direction. Never pick a pad
   // across a partition merely because it looks close in plan view.
@@ -54,7 +55,9 @@ export function placement(w:World,floor:CrewPath,id:number,other:Placement[],fro
     if(pad.inside?(abs(x)>2.02||z< -2.42||z>2.73):abs(x)<5.48&&abs(z)<4.48)continue
     // The PVC bench, the mixer and the two doorway approaches must
     // remain usable after the installer returns to their normal queue.
-    if(pad.inside&&(x>.81&&z>-.54||x<.02&&z>1.17||abs(x+2.4)<.85&&abs(z)<.79))continue
+    // Keep a full walking lane between the south tripod and a worker
+    // at the last bending station (1.53, 1.70), including on retries.
+    if(pad.inside&&(x>.81&&z>-.54||z>1.17&&(x<.02||x>.39)||abs(x+2.4)<.85&&abs(z)<.79))continue
     if(!steady(w,floor,point)||other.some(o=>gap(point,o)<1.76||gap(point,o.pose)<1.02))continue
     if(w.crew.operators.some(q=>q.body!==from&&gap(point,q.body)<.64))continue
     const yaw=Math.atan2(x,z)
@@ -65,7 +68,7 @@ export function placement(w:World,floor:CrewPath,id:number,other:Placement[],fro
       const at={x:u,z:v}
       if(from&&(!floor.open(u,v)||gap(at,w.player)<.7||abs(y-floor.elevation(u,v))>.077||
         !floor.clear(at,point,[])||other.some(o=>gap(at,o.pose)<1.05||gap(at,o)<.84)))continue
-      if(from&&(!floor.waypoint(from,at,traffic)||!exitRoute(floor,point,at,from)))continue
+      if(from&&(!reachable!(at)||!exitRoute(floor,point,at,from)))continue
       const pose:CrewPose={...at,yaw:direction,action:'tower',tool:'tower',phase:0,gang:1,
         angle:yaw-direction,target:new Vector3(x,y+handleHeight,z)}
       return {id,x,z,yaw,pose}

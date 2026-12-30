@@ -1,4 +1,5 @@
 import {FreeTrowel} from './free-trowel'
+import {ImpactGuide} from './impact-guide'
 import {SitePointer} from './site-pointer'
 import {actionImage,pictogram} from './site-icons'
 import {clockLabel as fmt,dayLength} from './daylight'
@@ -132,6 +133,27 @@ async function main(){
   siteClock.title='Site time · change in Settings'
   el('dock').append(siteClock)
   const skim=new FreeTrowel(world)
+  const impactGuide=new ImpactGuide(el('scene'))
+  const bits=document.createElement('div')
+  bits.id='bitControls';bits.hidden=true
+  bits.setAttribute('role','group');bits.setAttribute('aria-label','Demolition hammer')
+  el('scene').append(bits)
+  const bitButton=(icon:string,label:string,code:string)=>{
+    const b=document.createElement('button')
+    b.type='button';pictogram(b,icon,label)
+    b.onclick=()=>{if(mode==='play'&&work.tool==='hammer'&&!bits.hidden&&!input.held)key(code)}
+    bits.append(b)
+    return b
+  }
+  const bitTip=bitButton('spike','Fit pointed bit','KeyZ')
+  const narrower=bitButton('slim','Narrow chisel','Comma')
+  const wider=bitButton('wide','Widen chisel','Period')
+  const upBit=bitButton('leanUp','Tilt up','BracketRight')
+  const downBit=bitButton('leanDown','Tilt down','BracketLeft')
+  const disableBit=(button:HTMLButtonElement,value:boolean)=>{
+    if(button.disabled!==value)button.disabled=value
+  }
+  world.cart.blade=skim
   const work=new Work(world,report,id=>{if(!simulatingAway&&!document.hidden)sound.effect(id)})
   world.rig.pipeMotion.onSnip=()=>sound.effect('cutter')
   const orders=new CrewOrders(work)
@@ -304,10 +326,12 @@ async function main(){
       el('load').hidden=true
     }catch(error){failure(error)}
   }
-  let hideDock=false,aimDot=false,crewClock=0
+  let hideDock=false,aimDot=false,crewClock=0,trayReady=false
   const updating=()=>mode==='play'||mode==='commands'||mode==='details'||mode==='assign'||mode==='inventory'||settingsOpen()
   const inGame=()=>el('app').classList.contains('onsite')
   const syncLayout=()=>{
+    impactGuide.hide()
+    bits.hidden=true
     const app=el('app'),expanded=inGame()&&mode!=='play'
     app.classList.toggle('open',expanded)
     el('siteActions').hidden=mode!=='play'||hideDock||planner.active
@@ -895,6 +919,10 @@ async function main(){
       case 'KeyZ':if(!observe&&work.tool==='hammer')work.pointed=!work.pointed;break
       case 'KeyR':
         if(observe)break
+        if(work.tool==='trowel'&&!work.settling&&!input.held&&!skim.loaded&&!skim.pose){
+          if(world.cart.use('pail'))work.cancel()
+          break
+        }
         if(work.tool==='mason'){if(work.strikeTime<0){work.poll=!work.poll;report(work.poll?'Square face':'Chisel edge')}break}
         if(work.tool==='box'){report(work.changeBox());break}
         if(work.tool==='pvc'||(work.freePipe&&work.pvc.start)){report(work.pvc.adjust(work.contact));break}
@@ -919,11 +947,23 @@ async function main(){
     const cart=world.cart,carrying=cart.driving||!!world.supplies?.held
     el('siteActions').classList.toggle('touchLoad',carrying&&!hideDock)
     const dig=world.digging,shovel=t==='shovel'&&!carrying&&!observe&&!planner.active&&!ladder.busy
-    pictogram(el('use'),cart.driving?'park':carrying?'drop':shovel&&dig.loaded?'throw':'use',cart.driving?'Park':carrying?'Drop':shovel&&dig.loaded?'Throw':'Use')
+    const hand=t==='mason',demo=t==='hammer',blade=t==='trowel'
+    const icon=hand?(work.poll?'face':'claw'):demo?(work.pointed?'spike':'chisel'):blade?(skim.loaded?'spread':'scoop'):'use'
+    const action=hand?(work.poll?'Strike with flat face':'Strike with claw'):demo?'Run demolition hammer':blade?(skim.loaded?'Spread mortar':'Scoop or apply mortar'):'Use'
+    pictogram(el('use'),cart.driving?'park':carrying?'drop':shovel&&dig.loaded?'throw':icon,cart.driving?'Park':carrying?'Drop':shovel&&dig.loaded?'Throw':action)
+    hide('bitControls',!demo||carrying||mode!=='play'||hideDock||observe||planner.active||ladder.busy||world.station.handling)
+    if(!bits.hidden){
+      pictogram(bitTip,work.pointed?'chisel':'spike',work.pointed?'Fit chisel':'Fit pointed bit')
+      disableBit(narrower,work.pointed||work.blade<=.01001)
+      disableBit(wider,work.pointed||work.blade>=.04999)
+      disableBit(upBit,work.tilt>=.999)
+      disableBit(downBit,work.tilt<=-.999)
+    }
     const pit=dig.inPit&&!carrying&&!ladder.busy
     const hint=mode==='play'&&!hideDock?(cart.driving?cart.hint:shovel?cart.hint||dig.hint:'')+(pit&&!dig.climbing?(shovel?' · ':'')+'Jump to climb out':''):''
-    const paste=t==='trowel'&&mode==='play'&&!hideDock?skim.hint:''
-    soilHint.hidden=!hint&&!paste
+    const paste=t==='trowel'&&mode==='play'&&!hideDock&&!carrying&&!observe&&!planner.active?
+      skim.hint||(trayReady?'scoop':''):''
+    hide('soilHint',!hint&&!paste)
     if(paste)pictogram(soilHint,paste,paste==='spread'?'Spread mortar':'Scoop mortar')
     if(hint){
       const aligned=cart.driving&&cart.aligned
@@ -931,13 +971,13 @@ async function main(){
     }
     soilHint.classList.toggle('throw',shovel&&dig.loaded)
     input.driving=cart.driving
-    tipAction.hidden=!cart.driving||mode!=='play'
+    hide('tipAction',!cart.driving||mode!=='play')
     if(tipAction.hidden)tipPointer=-1
     tipAction.classList.toggle('lifting',cart.lift>0)
     if(!cart.driving)input.runPointer=-1
     hide('jump',cart.driving);hide('crouch',cart.driving)
-    pictogram(el('adjust'),cart.driving?'run':carrying?'rotate':t==='mason'?'hammer':t==='box'?work.boxGang===1?'double':'single':'adjust',
-      cart.driving?'Hold to run':carrying?'Rotate':t==='mason'?'Flip':t==='box'?'1G / 2G':'Adjust')
+    pictogram(el('adjust'),cart.driving?'run':carrying||demo?'rotate':hand?'hammer':blade?'pail':t==='box'?work.boxGang===1?'double':'single':'adjust',
+      cart.driving?'Hold to run':carrying?'Rotate':demo?'Rotate chisel':hand?'Flip hammer':blade?'Fill pail from tray':t==='box'?'1G / 2G':'Adjust')
     hide('paintMode',carrying||planner.active||t!=='spray'||mode!=='play'||observe)
     hide('floorMode',carrying||planner.active||t!=='pvc'||mode!=='play'||observe)
     if(t==='pvc'){
@@ -953,7 +993,7 @@ async function main(){
     }
     hide('observe',planner.active||!observe||mode!=='play')
     hide('returnSite',planner.active||!observe||!world.plan.finished||mode!=='play')
-    hide('reticle',!planner.aiming&&(mode!=='play'||!aimDot&&!shovel&&t!=='trowel'||observe||hideDock))
+    hide('reticle',!planner.aiming&&(mode!=='play'||!el('impactGuide').hidden||!aimDot&&!shovel&&t!=='trowel'||observe||hideDock))
     hide('charge',!work.charge)
     if(work.charge)(el('charge').lastElementChild as HTMLElement).style.left=(100*work.charge)+'%'
     if(messageTime>0&&(messageTime-=dt)<=0)el('message').hidden=true
@@ -1070,9 +1110,11 @@ async function main(){
       // earlier floor hit shields the masonry from the spray completely.
       if(a&&(floor<a.distance||ray.origin.distanceTo(spray)<a.distance-.002))a=null
     }
+    trayReady=false
     if(mode==='play'&&!planner.active&&(!hideDock||ladder.showingFrame||load||driving)){
       const ready=!work.casting&&!station.handling&&!input.held&&!input.pressed&&!input.released
       const cartHint=driving||!load&&ready&&!ladder.busy&&cart.target(world.camera)?cart.label():''
+      trayReady=!!cartHint&&!driving&&work.tool==='trowel'&&!skim.pose&&cart.canDip
       const target=!cartHint&&!load&&ready&&!ladder.busy&&world.supplies?.target(world.camera)
       const machine=ready&&!load&&!target&&!cartHint&&!ladder.busy&&!driving&&mixerTarget()
       const motor=machine==='wheel'?'Turn wheel':machine==='stop'||machine==='drum'&&world.station.motorOn?'Stop mixer':
@@ -1114,6 +1156,8 @@ async function main(){
     updateSite(dt,spray,a,other)
     if(station.handling&&mode==='play')world.rig.operateMixer(station.handTarget(waterTip),station.turning,station.grip)
     if(!document.hidden)sound.update(dt,trigger||work.working?work.tool:'',world.station.motorOn,p,orders,work.working)
+    if(mode==='play'&&!handsBusy&&!hideDock&&!planner.active&&(work.tool==='hammer'||work.tool==='mason'))impactGuide.update(work)
+    else impactGuide.hide()
     input.consume();hud(dt)
     if(mode==='play'&&!planner.active&&work.done&&!ended&&sheet.dispatchedComplete)finish()
     const wallEye=sheet.inspection

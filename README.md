@@ -32,7 +32,11 @@ Run `node scripts/check-living-room.mjs` to check the work sequence, routing, re
 
 ### Normal shift controls
 
-With the trowel equipped, aim at spilled mortar and click, press **E** or tap the use icon to scoop up to 380 g. Release, then press again to leave a dab on the floor or masonry. Hold and move your aim for a continuous pass. The remaining load stays on the blade between strokes and is saved with the shift. Empty the blade to resume normal pail and electrical fitting work.
+With the trowel equipped, aim into a parked wheelbarrow or at spilled mortar. Click or tap the use icon to scoop up to 380 g, even with a full pail. Release, then press again to leave a dab on the floor or masonry. Hold and move your aim for a continuous pass. The remaining load stays on the blade between strokes and is saved with the shift. With the blade empty, use **R** or the bucket button over the tray to refill the electrical work pail. **E** still moves the wheelbarrow.
+
+On masonry the white dot marks contact. The white edge or square shows the steel and the gold outline shows the initial impact area. A dashed grey outline means the hit is out of reach or obstructed. Hollow webs and joints can fracture beyond that outline. Right-click to flip the hand hammer. For the demolition hammer use **R** to rotate, **Z** to change tip and **,** or **.** to change chisel width.
+
+On touchscreens, pick a tool in the toolbox and tap Equip. The yellow button uses the active head or blade. Hold and slide your thumb on it to aim while working. The button next to it flips the hand hammer, rotates the demolition chisel or fills the mortar pail. The demolition hammer's upper strip switches tips, changes chisel width and adjusts tilt.
 
 - Walk up to a low obstacle and tap **W + Space** to vault it. Jump normally with Space. A backstep or a sideways move interrupts the assisted crossing.
 - Face the aluminium steps near the left wall and tap **Y** to carry them. Aim at clear floor and tap **Y** again to place them. Tap **W + Space** to climb, use a tool at height, then walk off to descend. The ladder location travels with the saved shift.

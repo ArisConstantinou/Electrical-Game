@@ -17,6 +17,13 @@ export class FreeTrowel {
   pose?:{point:T.Vector3,rotation:T.Quaternion,reach:number}
   fill?:number
   constructor(private world:World){}
+  get loaded(){return this.kg>0}
+  get fraction(){return this.kg/capacity}
+  takeFromTray(available:number){
+    if(this.loaded||this.motion||available<=0)return 0
+    this.kg=min(capacity,available)
+    return this.kg
+  }
   private skin(wall:Wall,back:boolean,edge?:number){
     const key=wall.spec.id+':'+(edge??back)
     let bed=this.faces.get(key)

@@ -787,7 +787,7 @@ export class WorkerRig {
         this.target.copy(scoop.point).applyMatrix4(this.camera.matrixWorldInverse)
         this.target.add(this.normal.set(0,0,-.116+.102*draw).applyQuaternion(this.relative))
         this.anchor.lerp(this.target,reach)
-        s={...s,loaded:scoop.loaded,flick:-1,windup:0,charge:0}
+        s={...s,loaded:scoop.loaded,paste:scoop.paste,flick:-1,windup:0,charge:0}
       }
       if(s.skim){
         const {point,rotation,reach}=s.skim
@@ -804,7 +804,11 @@ export class WorkerRig {
       const strike=smooth(.132,.225,t)-smooth(.24,.49,t)
       // Swing in the wrist frame. Flipping the head before the swing
       // reverses the wind-up and sends the poll through the wrist.
-      item.root.rotation.set(.13+.69*draw-.13*strike,.94*(1-strike),
+      // When looking up, level the head about its contact point. Pitching
+      // the entire handle with the camera puts the knuckles into the wall
+      // before the short square poll can touch.
+      const level=Math.max(0,this.camera.rotation.x)*strike
+      item.root.rotation.set(.13+.69*draw-.13*strike-level,.94*(1-strike),
         -.20*(1-strike)-.17*draw,'YXZ')
       if(s.poll)item.root.rotateY(Math.PI)
       const depth=Math.min(.46,Math.max(.275,reach-.12))

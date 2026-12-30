@@ -5,6 +5,15 @@ const rotate='M20 9a8 8 0 1 0-.8 8M20 3v6h-6'
 const tray='M2 5h3l4 10h10l3-7H7m2 7 1 5h3l2-5m2 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
 const person='M9 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M11 9l-2 5 5 1-1 5M9 14l-2 4-4 1M5 11l6-2 3 2 4-3'
 const paths:Record<string,string>={
+  chisel:'M10 3h4v8l4 7v3H6v-3l4-7zM6 18h12',
+  spike:'M10 3h4v11l-2 8-2-8zM10 13h4',
+  slim:'M10 4h4v16h-4zM2 12h5m-3-3 3 3-3 3m18-3h-5m3-3-3 3 3 3',
+  wide:'M9 4h6v7l3 9H6l3-9zM8 9H2m3-3-3 3 3 3m11-3h6m-3-3 3 3-3 3',
+  leanUp:'M3 19h18M3 17 17 6l2 3L5 19M4 10V3m-3 3 3-3 3 3',
+  leanDown:'M3 5h18M3 7l14 11 2-3L5 5M4 13v8m-3-3 3 3 3-3',
+  claw:'M3 10V5l10-1q6 0 9 8l-8-3H3zM9 10v11h4V10',
+  face:'M3 4h7v8H3zM10 6h5l6 5-6-2h-5M12 10l-1 11h4V10',
+  pail:'M4 9h16l-2 12H6L4 9ZM6 9a6 6 0 0 1 12 0M5 13h14M9 17h6',
   scoop:'M2 21h20M3 18l6-8 6 6-12 2M12 13l3-4 5-2M6 3v6M3 6l3 3 3-3',
   spread:'M2 21h20M3 17l6-8 6 6-12 2M12 12l3-4 5-2M2 5h9M8 2l3 3-3 3',
   climb:'M15 2v20m6-20v20M15 6h6m-6 5h6m-6 5h6m-6 5h6M5 10V2M2 5l3-3 3 3M9 7a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M15 8l-5 3-2 5 5-1 2 2m-7-1-2 5m4-10-5 3',

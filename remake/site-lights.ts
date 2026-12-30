@@ -124,8 +124,9 @@ export class SiteLights{
     const remaining=pads.map((p,id)=>({id,score:(from?gap(from,p):id)+(p.inside?0:4.7)}))
       .filter(({id})=>this.cooldown[id]<=0&&!this.lamps.some(l=>l.id===id)&&!reserved.some(p=>p.id===id))
       .sort((a,b)=>a.score-b.score)
+    const reachable=from&&remaining.length?floor.reachability(from,[{x:w.player.x,z:w.player.z,r:.647}]):undefined
     for(const {id} of remaining){
-      const point=placement(w,floor,id,reserved,from,this.retries[id])
+      const point=placement(w,floor,id,reserved,from,this.retries[id],reachable)
       if(point){
         if(worker===undefined)this.plant(point,floor)
         else this.jobs.set(worker,{pad:point,origin:{x:from!.x,z:from!.z},stuck:0,elapsed:0})

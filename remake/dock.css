@@ -180,6 +180,22 @@
 }
 #siteActions button {width:54px;height:54px;color:#ffdf72;border-color:#ffe8a685}
 #siteActions button svg {width:32px;height:32px}
+#bitControls {display:none}
+@media (any-pointer:coarse){
+  #bitControls:not([hidden]){
+    position:absolute;top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));
+    display:flex;gap:4px;padding:4px;border-radius:15px;background:#10231fd9;
+    box-shadow:0 2px 6px #0004;touch-action:none
+  }
+  #bitControls button {
+    display:grid;place-items:center;width:46px;height:46px;padding:0;touch-action:none;
+    color:#fff9e7;background:linear-gradient(#2b443f,#172c28);border:1px solid #aac9b638;border-radius:11px
+  }
+  #bitControls button:first-child {color:#ffe187;border-color:#ffe8a685}
+  #bitControls button:active {background:#527967}
+  #bitControls button:disabled {opacity:.4}
+  #bitControls svg {width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+}
 #app #hud [data-icon=start],#siteActions [data-icon=start],#siteActions #climbAction {color:#91ffbf;border-color:#79ebad}
 #app #hud [data-icon=stop],#app [data-icon=blocked],#siteActions [data-icon=stop] {color:#ff9482;border-color:#ff9482}
 #app #hud #dock button:is(:hover,[aria-expanded=true],[data-pointed]),#app #hud #dispatch button[aria-pressed=true],
@@ -188,3 +204,15 @@
 #siteActions #soilHint[data-icon=done],#siteActions #propAction.aligned {color:#b0ffca;background:#144738;border-color:#79ebad}
 #siteActions #tipAction.lifting {background:#ffdb58;color:#172a27}
 @media(max-width:540px){#app #hud #dock button {width:42px;height:44px}}
+@media (any-pointer:coarse) and (max-width:675px){
+  /* Keep the same thumb assignments when the dock wraps in portrait. */
+  .onsite:not(.open) #hud{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"menu context" "walk use";
+    padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right))
+  }
+  #dock{grid-area:menu;justify-content:flex-start}
+  #dispatch{grid-area:context}
+  #walk{grid-area:walk;justify-self:start}
+  #touch{grid-area:use;justify-self:end;min-width:max-content}
+  #app #hud #dock button{width:44px;height:44px}
+}

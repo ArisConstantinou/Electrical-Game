@@ -251,6 +251,13 @@ export function daySiteCases(){
   assert.ok(lane.waypoint(home,worker,[])&&lane.open(pad.x,pad.z))
   assert.equal(exitRoute(lane,pad,worker,home),false)
   assert.equal(exitRoute(lane,pad,{x:0,z:1.19},home),true)
+  // Compare batch lookups with independent stride searches, including
+  // a narrow aisle blocked by a person and an unobstructed detour.
+  for(const traffic of [[],[{...pad,r:.588}]]){
+    const canWalk=lane.reachability(home,traffic)
+    for(const goal of [worker,pad,{x:1.6,z:-1},{x:.6,z:.4},worker])
+      assert.equal(canWalk(goal),!!lane.waypoint(home,goal,traffic))
+  }
   const path=new CrewPath(initialPlan,solids)
   assert.equal(path.open(7.5,4),false)
   path.perimeter(e)
